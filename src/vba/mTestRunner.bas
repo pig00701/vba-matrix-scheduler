@@ -95,6 +95,7 @@ Public Function RunAllTests() As String
     Test_MatrixEnhancements
     Test_SparseMatrixOptimization
     Test_ThemeEngineAndModernBorders
+    Test_RowLevelDataDiff
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -4825,4 +4826,119 @@ TestFail:
     ThisWorkbook.Worksheets("ThemeBorderTest").Delete
     On Error GoTo 0
     RecordFailure "Test_ThemeEngineAndModernBorders", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 53: Row-Level Data Diff & Audit Snapshot Suite
+' ------------------------------------------------------------------------------
+Private Sub Test_RowLevelDataDiff()
+    On Error GoTo TestFail
+    LogPrint "[TEST 53] Row-Level Data Diff & Audit Snapshot Suite..."
+
+    ' 53.1: Single-key Diff (ADDED, MODIFIED, REMOVED, UNCHANGED)
+    LogPrint "  [53.1] Single-key Diff & Audit Trail..."
+    Dim dfOld As New cDataFrame
+    dfOld.AddColumn "EmpID": dfOld.AddColumn "Name": dfOld.AddColumn "Dept": dfOld.AddColumn "Salary"
+    dfOld.AddRow "E01", "Alice", "Eng", 50000#
+    dfOld.AddRow "E02", "Bob", "Sales", 40000#
+    dfOld.AddRow "E03", "Charlie", "Ops", 35000#
+
+    Dim dfNew As New cDataFrame
+    dfNew.AddColumn "EmpID": dfNew.AddColumn "Name": dfNew.AddColumn "Dept": dfNew.AddColumn "Salary"
+    dfNew.AddRow "E01", "Alice", "Eng", 50000#     ' Unchanged
+    dfNew.AddRow "E02", "Bob", "R&D", 45000#       ' Modified (Dept & Salary)
+    dfNew.AddRow "E04", "Diana", "Eng", 60000#     ' Added
+    ' E03 Removed
+
+    Dim dfDiff As cDataFrame
+    Set dfDiff = dfNew.Diff(dfOld, "EmpID")
+    AssertEqual dfDiff.RowCount, 3, "Diff without IncludeUnchanged returns 3 changed rows"
+    AssertEqual dfDiff.Item(1, "DiffStatus"), "MODIFIED", "Row 1 is MODIFIED (E02)"
+    AssertEqual dfDiff.Item(1, "EmpID"), "E02", "Modified EmpID is E02"
+    AssertEqual dfDiff.Item(1, "ChangedColumns"), "Dept, Salary", "ChangedColumns lists Dept, Salary"
+    AssertTrue InStr(1, CStr(dfDiff.Item(1, "ChangeSummary")), "40000 -> 45000", vbBinaryCompare) > 0, "ChangeSummary shows old -> new salary"
+    AssertEqual dfDiff.Item(2, "DiffStatus"), "ADDED", "Row 2 is ADDED (E04)"
+    AssertEqual dfDiff.Item(3, "DiffStatus"), "REMOVED", "Row 3 is REMOVED (E03)"
+    AssertEqual dfDiff.Item(3, "Name"), "Charlie", "REMOVED row preserves baseline Name"
+
+    Dim dfDiffFull As cDataFrame
+    Set dfDiffFull = dfNew.Diff(dfOld, "EmpID", IncludeUnchanged:=True)
+    AssertEqual dfDiffFull.RowCount, 4, "Diff with IncludeUnchanged returns all 4 rows"
+    AssertEqual dfDiffFull.Item(1, "DiffStatus"), "UNCHANGED", "Row 1 is UNCHANGED (E01)"
+
+    ' 53.2: Composite-key Diff, CompareColumns subset & GetDiffSummary
+    LogPrint "  [53.2] Composite-key Diff & GetDiffSummary..."
+    Dim summ As Object
+    Set summ = dfNew.GetDiffSummary(dfOld, "EmpID")
+    AssertEqual summ("AddedCount"), 1, "GetDiffSummary AddedCount is 1"
+    AssertEqual summ("RemovedCount"), 1, "GetDiffSummary RemovedCount is 1"
+    AssertEqual summ("ModifiedCount"), 1, "GetDiffSummary ModifiedCount is 1"
+    AssertEqual summ("UnchangedCount"), 1, "GetDiffSummary UnchangedCount is 1"
+    AssertEqual summ("TotalChanges"), 3, "GetDiffSummary TotalChanges is 3"
+    AssertTrue summ("HasChanges"), "GetDiffSummary HasChanges is True"
+
+    Dim dfCompOld As New cDataFrame
+    dfCompOld.AddColumn "Dept": dfCompOld.AddColumn "Month": dfCompOld.AddColumn "Budget": dfCompOld.AddColumn "Note"
+    dfCompOld.AddRow "IT", "Jan", 1000#, "Init"
+    Dim dfCompNew As New cDataFrame
+    dfCompNew.AddColumn "Dept": dfCompNew.AddColumn "Month": dfCompNew.AddColumn "Budget": dfCompNew.AddColumn "Note"
+    dfCompNew.AddRow "IT", "Jan", 1000#, "Revised note"
+
+    Dim dfBudgetOnly As cDataFrame
+    Set dfBudgetOnly = dfCompNew.Diff(dfCompOld, Array("Dept", "Month"), CompareColumns:=Array("Budget"))
+    AssertEqual dfBudgetOnly.RowCount, 0, "Composite-key Diff comparing Budget only ignores Note change"
+
+    ' 53.3: cTableStyler.ApplyDiffStyling on Excel sheet
+    LogPrint "  [53.3] cTableStyler.ApplyDiffStyling..."
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+    On Error Resume Next
+    ThisWorkbook.Worksheets("DiffStyleTest").Delete
+    On Error GoTo TestFail
+
+    Dim ws As Object
+    Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws.Name = "DiffStyleTest"
+
+    dfDiff.ToRange ws.Range("B2"), IncludeHeaders:=True
+    Dim st As New cTableStyler
+    st.AttachRange ws.Range("B2").CurrentRegion, HasHeaders:=True
+    st.ApplyDiffStyling
+
+    ' Row 3 = E02 MODIFIED (B3:H3), ChangedColumns = Dept (G3), Salary (H3)
+    AssertEqual ws.Range("B3").Interior.Color, RGB(254, 249, 195), "MODIFIED row base fill is soft amber"
+    AssertEqual ws.Range("G3").Interior.Color, RGB(253, 224, 71), "MODIFIED Dept cell fill is vivid amber"
+    AssertTrue ws.Range("H3").Font.Bold, "MODIFIED Salary cell is bolded"
+    ' Row 4 = E04 ADDED
+    AssertEqual ws.Range("B4").Interior.Color, RGB(220, 252, 231), "ADDED row fill is soft emerald"
+    ' Row 5 = E03 REMOVED
+    AssertEqual ws.Range("B5").Interior.Color, RGB(254, 226, 226), "REMOVED row fill is soft rose"
+
+    ' 53.4: Duplicate key error (457)
+    Dim dfDup As New cDataFrame
+    dfDup.AddColumn "EmpID": dfDup.AddColumn "Val"
+    dfDup.AddRow "E01", 1: dfDup.AddRow "E01", 2
+    Dim caughtDup As Long: caughtDup = 0
+    On Error Resume Next
+    Err.Clear
+    Dim dummyDf As cDataFrame
+    Set dummyDf = dfDup.Diff(dfOld, "EmpID")
+    caughtDup = Err.Number
+    Err.Clear
+    On Error GoTo TestFail
+    AssertEqual caughtDup, 457&, "Diff raises Error 457 on duplicate key"
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("DiffStyleTest").Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("DiffStyleTest").Delete
+    On Error GoTo 0
+    RecordFailure "Test_RowLevelDataDiff", failErr
 End Sub

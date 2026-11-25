@@ -991,6 +991,25 @@ styler.ApplyOuterBorder BorderColor:=RGB(44, 62, 80), Weight:=-4138
 styler.ClearBorders
 ```
 
+### Example 27: Row-Level Data Diff & Audit Snapshot (`Diff` + `ApplyDiffStyling`)
+
+```vb
+' Compare Today snapshot (dfNew) vs Yesterday baseline (dfOld) in O(N + M):
+Dim dfDiff As cDataFrame
+Set dfDiff = dfNew.Diff(dfOld, KeyColumns:="EmpID")
+
+' Or check quick summary counts first:
+Dim summary As Object
+Set summary = dfNew.GetDiffSummary(dfOld, KeyColumns:="EmpID")
+Debug.Print "Added: " & summary("AddedCount") & ", Modified: " & summary("ModifiedCount") & ", Removed: " & summary("RemovedCount")
+
+' Export audit trail and highlight ADDED (green), REMOVED (red), and exact MODIFIED cells (amber + bold):
+Dim styler As cTableStyler
+Set styler = dfDiff.ToStyledRange(ws.Range("B2"), ThemeName:="NAVY")
+styler.ApplyDiffStyling
+styler.AutoFitWithLimits 12, 45
+```
+
 ---
 
 ## 6. End-to-End Demo Use-Cases (`mDemoWorkflow.bas`)

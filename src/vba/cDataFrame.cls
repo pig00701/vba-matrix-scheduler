@@ -7419,3 +7419,337 @@ Public Function ToSparseMatrixRange(ByVal TargetAnchorCell As Object, _
 
     Set ToSparseMatrixRange = Me
 End Function
+
+' ==============================================================================
+' Row-Level Data Diff & Audit Snapshot Engine
+' ==============================================================================
+
+' Compares Me (Current/New) against BaselineDf (Old) on KeyColumns in O(N + M) time.
+' Returns an audit cDataFrame with: DiffStatus, KeyColumns, ChangedColumns, ChangeSummary, and CompareColumns.
+Public Function Diff(ByVal BaselineDf As cDataFrame, _
+                     ByVal KeyColumns As Variant, _
+                     Optional ByVal CompareColumns As Variant = Empty, _
+                     Optional ByVal IncludeUnchanged As Boolean = False, _
+                     Optional ByVal CaseSensitiveKeys As Boolean = False) As cDataFrame
+    If BaselineDf Is Nothing Then
+        Err.Raise 91, "cDataFrame.Diff", "BaselineDf cannot be Nothing."
+    End If
+
+    Dim keyNames() As String
+    keyNames = ResolveDiffKeyNames(KeyColumns, BaselineDf)
+
+    Dim cmpNames() As String
+    cmpNames = ResolveDiffCompareNames(BaselineDf, keyNames, CompareColumns)
+
+    Dim cmpMode As Long
+    cmpMode = IIf(CaseSensitiveKeys, vbBinaryCompare, vbTextCompare)
+
+    ' 1. Index BaselineDf keys -> row index
+    Dim baseDict As Object
+    Set baseDict = CreateObject("Scripting.Dictionary")
+    baseDict.CompareMode = cmpMode
+
+    Dim r As Long, kStr As String
+    For r = 1 To BaselineDf.RowCount
+        kStr = BuildDiffCompositeKey(BaselineDf, r, keyNames)
+        If baseDict.Exists(kStr) Then
+            Err.Raise 457, "cDataFrame.Diff", "Duplicate key in BaselineDf: '" & Replace(kStr, Chr(0), "|") & "'."
+        End If
+        baseDict.Add kStr, r
+    Next r
+
+    ' 2. Index Me (New) keys -> row index (to detect duplicates and REMOVED rows)
+    Dim newDict As Object
+    Set newDict = CreateObject("Scripting.Dictionary")
+    newDict.CompareMode = cmpMode
+
+    For r = 1 To mRowCount
+        kStr = BuildDiffCompositeKey(Me, r, keyNames)
+        If newDict.Exists(kStr) Then
+            Err.Raise 457, "cDataFrame.Diff", "Duplicate key in current DataFrame: '" & Replace(kStr, Chr(0), "|") & "'."
+        End If
+        newDict.Add kStr, r
+    Next r
+
+    ' 3. Build output schema
+    Dim outDf As New cDataFrame
+    outDf.AddColumn "DiffStatus"
+    Dim kIdx As Long, cIdx As Long
+    For kIdx = LBound(keyNames) To UBound(keyNames)
+        outDf.AddColumn keyNames(kIdx)
+    Next kIdx
+    outDf.AddColumn "ChangedColumns"
+    outDf.AddColumn "ChangeSummary"
+
+    Dim hasCmpCols As Boolean
+    hasCmpCols = (UBound(cmpNames) >= LBound(cmpNames))
+    If hasCmpCols Then
+        For cIdx = LBound(cmpNames) To UBound(cmpNames)
+            outDf.AddColumn cmpNames(cIdx)
+        Next cIdx
+    End If
+
+    Dim totalOutCols As Long
+    totalOutCols = outDf.ColumnCount
+    Dim rowBuf() As Variant
+    ReDim rowBuf(1 To totalOutCols)
+
+    ' 4. Evaluate ADDED, MODIFIED, and UNCHANGED rows
+    Dim baseRow As Long, outPos As Long
+    Dim changedList As String, summaryList As String
+    Dim newVal As Variant, oldVal As Variant
+    For r = 1 To mRowCount
+        kStr = BuildDiffCompositeKey(Me, r, keyNames)
+        If Not baseDict.Exists(kStr) Then
+            rowBuf(1) = "ADDED"
+            outPos = 2
+            For kIdx = LBound(keyNames) To UBound(keyNames)
+                rowBuf(outPos) = Me.Item(r, keyNames(kIdx))
+                outPos = outPos + 1
+            Next kIdx
+            rowBuf(outPos) = "": outPos = outPos + 1
+            rowBuf(outPos) = "New record": outPos = outPos + 1
+            If hasCmpCols Then
+                For cIdx = LBound(cmpNames) To UBound(cmpNames)
+                    rowBuf(outPos) = Me.Item(r, cmpNames(cIdx))
+                    outPos = outPos + 1
+                Next cIdx
+            End If
+            outDf.AddRow rowBuf
+        Else
+            baseRow = baseDict.Item(kStr)
+            changedList = ""
+            summaryList = ""
+            If hasCmpCols Then
+                For cIdx = LBound(cmpNames) To UBound(cmpNames)
+                    newVal = Me.Item(r, cmpNames(cIdx))
+                    oldVal = BaselineDf.Item(baseRow, cmpNames(cIdx))
+                    If Not ValuesEqualForDiff(newVal, oldVal) Then
+                        If Len(changedList) > 0 Then
+                            changedList = changedList & ", "
+                            summaryList = summaryList & "; "
+                        End If
+                        changedList = changedList & cmpNames(cIdx)
+                        summaryList = summaryList & cmpNames(cIdx) & ": " & FormatDiffValueText(oldVal) & " -> " & FormatDiffValueText(newVal)
+                    End If
+                Next cIdx
+            End If
+
+            If Len(changedList) > 0 Or IncludeUnchanged Then
+                rowBuf(1) = IIf(Len(changedList) > 0, "MODIFIED", "UNCHANGED")
+                outPos = 2
+                For kIdx = LBound(keyNames) To UBound(keyNames)
+                    rowBuf(outPos) = Me.Item(r, keyNames(kIdx))
+                    outPos = outPos + 1
+                Next kIdx
+                rowBuf(outPos) = changedList: outPos = outPos + 1
+                rowBuf(outPos) = summaryList: outPos = outPos + 1
+                If hasCmpCols Then
+                    For cIdx = LBound(cmpNames) To UBound(cmpNames)
+                        rowBuf(outPos) = Me.Item(r, cmpNames(cIdx))
+                        outPos = outPos + 1
+                    Next cIdx
+                End If
+                outDf.AddRow rowBuf
+            End If
+        End If
+    Next r
+
+    ' 5. Evaluate REMOVED rows
+    For r = 1 To BaselineDf.RowCount
+        kStr = BuildDiffCompositeKey(BaselineDf, r, keyNames)
+        If Not newDict.Exists(kStr) Then
+            rowBuf(1) = "REMOVED"
+            outPos = 2
+            For kIdx = LBound(keyNames) To UBound(keyNames)
+                rowBuf(outPos) = BaselineDf.Item(r, keyNames(kIdx))
+                outPos = outPos + 1
+            Next kIdx
+            rowBuf(outPos) = "": outPos = outPos + 1
+            rowBuf(outPos) = "Removed record": outPos = outPos + 1
+            If hasCmpCols Then
+                For cIdx = LBound(cmpNames) To UBound(cmpNames)
+                    rowBuf(outPos) = BaselineDf.Item(r, cmpNames(cIdx))
+                    outPos = outPos + 1
+                Next cIdx
+            End If
+            outDf.AddRow rowBuf
+        End If
+    Next r
+
+    Set Diff = outDf
+End Function
+
+' Returns a Scripting.Dictionary summarizing ADDED, REMOVED, MODIFIED, UNCHANGED, TotalChanges, and HasChanges.
+Public Function GetDiffSummary(ByVal BaselineDf As cDataFrame, _
+                               ByVal KeyColumns As Variant, _
+                               Optional ByVal CompareColumns As Variant = Empty, _
+                               Optional ByVal CaseSensitiveKeys As Boolean = False) As Object
+    Dim diffDf As cDataFrame
+    Set diffDf = Me.Diff(BaselineDf, KeyColumns, CompareColumns, IncludeUnchanged:=True, CaseSensitiveKeys:=CaseSensitiveKeys)
+
+    Dim addedCnt As Long, removedCnt As Long, modifiedCnt As Long, unchangedCnt As Long
+    Dim r As Long, st As String
+    For r = 1 To diffDf.RowCount
+        st = CStr(diffDf.Item(r, "DiffStatus"))
+        Select Case st
+            Case "ADDED": addedCnt = addedCnt + 1
+            Case "REMOVED": removedCnt = removedCnt + 1
+            Case "MODIFIED": modifiedCnt = modifiedCnt + 1
+            Case "UNCHANGED": unchangedCnt = unchangedCnt + 1
+        End Select
+    Next r
+
+    Dim res As Object
+    Set res = CreateObject("Scripting.Dictionary")
+    res.Add "AddedCount", addedCnt
+    res.Add "RemovedCount", removedCnt
+    res.Add "ModifiedCount", modifiedCnt
+    res.Add "UnchangedCount", unchangedCnt
+    res.Add "TotalChanges", addedCnt + removedCnt + modifiedCnt
+    res.Add "HasChanges", (addedCnt + removedCnt + modifiedCnt > 0)
+    Set GetDiffSummary = res
+End Function
+
+Private Function ResolveDiffKeyNames(ByVal KeyColumns As Variant, ByVal BaselineDf As cDataFrame) As String()
+    Dim rawKeys As Variant
+    If IsArray(KeyColumns) Then
+        rawKeys = KeyColumns
+    Else
+        rawKeys = Array(KeyColumns)
+    End If
+
+    If UBound(rawKeys) < LBound(rawKeys) Then
+        Err.Raise 5, "cDataFrame.Diff", "KeyColumns cannot be empty."
+    End If
+
+    Dim res() As String
+    ReDim res(0 To UBound(rawKeys) - LBound(rawKeys))
+    Dim i As Long, idx As Long, kName As String
+    idx = 0
+    For i = LBound(rawKeys) To UBound(rawKeys)
+        kName = ResolveSingleColNameForDiff(Me, rawKeys(i))
+        If Not BaselineDf.HasColumn(kName) Then
+            Err.Raise 5, "cDataFrame.Diff", "Key column '" & kName & "' not found in BaselineDf."
+        End If
+        res(idx) = kName
+        idx = idx + 1
+    Next i
+    ResolveDiffKeyNames = res
+End Function
+
+Private Function ResolveDiffCompareNames(ByVal BaselineDf As cDataFrame, _
+                                         ByRef KeyNames() As String, _
+                                         ByVal CompareColumns As Variant) As String()
+    Dim keySet As Object
+    Set keySet = CreateObject("Scripting.Dictionary")
+    keySet.CompareMode = vbTextCompare
+    Dim i As Long
+    For i = LBound(KeyNames) To UBound(KeyNames)
+        keySet(KeyNames(i)) = True
+    Next i
+
+    Dim res() As String
+    Dim cnt As Long
+    cnt = 0
+
+    If IsEmpty(CompareColumns) Then
+        Dim allCols() As String
+        allCols = Me.ColumnNames()
+        For i = LBound(allCols) To UBound(allCols)
+            If Not keySet.Exists(allCols(i)) And BaselineDf.HasColumn(allCols(i)) Then
+                ReDim Preserve res(0 To cnt)
+                res(cnt) = allCols(i)
+                cnt = cnt + 1
+            End If
+        Next i
+    Else
+        Dim rawCmp As Variant
+        If IsArray(CompareColumns) Then
+            rawCmp = CompareColumns
+        Else
+            rawCmp = Array(CompareColumns)
+        End If
+        Dim cName As String
+        For i = LBound(rawCmp) To UBound(rawCmp)
+            cName = ResolveSingleColNameForDiff(Me, rawCmp(i))
+            If Not BaselineDf.HasColumn(cName) Then
+                Err.Raise 5, "cDataFrame.Diff", "Compare column '" & cName & "' not found in BaselineDf."
+            End If
+            If Not keySet.Exists(cName) Then
+                ReDim Preserve res(0 To cnt)
+                res(cnt) = cName
+                cnt = cnt + 1
+            End If
+        Next i
+    End If
+
+    If cnt = 0 Then
+        res = Split("")
+    End If
+    ResolveDiffCompareNames = res
+End Function
+
+Private Function ResolveSingleColNameForDiff(ByVal Df As cDataFrame, ByVal ColKey As Variant) As String
+    If VarType(ColKey) = vbString Then
+        If Not Df.HasColumn(CStr(ColKey)) Then
+            Err.Raise 5, "cDataFrame.Diff", "Column '" & CStr(ColKey) & "' not found."
+        End If
+        ResolveSingleColNameForDiff = CStr(ColKey)
+    ElseIf IsNumeric(ColKey) Then
+        Dim cIdx As Long
+        cIdx = CLng(ColKey)
+        If cIdx < 1 Or cIdx > Df.ColumnCount Then
+            Err.Raise 9, "cDataFrame.Diff", "Column index out of range: " & CStr(ColKey)
+        End If
+        Dim names() As String
+        names = Df.ColumnNames()
+        ResolveSingleColNameForDiff = names(LBound(names) + cIdx - 1)
+    Else
+        Err.Raise 5, "cDataFrame.Diff", "Invalid column key type."
+    End If
+End Function
+
+Private Function BuildDiffCompositeKey(ByVal Df As cDataFrame, ByVal RowIdx As Long, ByRef KeyNames() As String) As String
+    Dim i As Long, s As String, v As Variant
+    For i = LBound(KeyNames) To UBound(KeyNames)
+        v = Df.Item(RowIdx, KeyNames(i))
+        If IsEmpty(v) Or IsNull(v) Then
+            s = s & ""
+        Else
+            s = s & CStr(v)
+        End If
+        If i < UBound(KeyNames) Then s = s & Chr(0)
+    Next i
+    BuildDiffCompositeKey = s
+End Function
+
+Private Function ValuesEqualForDiff(ByVal V1 As Variant, ByVal V2 As Variant) As Boolean
+    Dim a As Variant, b As Variant
+    If IsEmpty(V1) Or IsNull(V1) Then a = "" Else a = V1
+    If IsEmpty(V2) Or IsNull(V2) Then b = "" Else b = V2
+
+    If VarType(a) = vbBoolean Or VarType(b) = vbBoolean Then
+        If VarType(a) = vbBoolean And VarType(b) = vbBoolean Then
+            ValuesEqualForDiff = (CBool(a) = CBool(b))
+        Else
+            ValuesEqualForDiff = False
+        End If
+    ElseIf IsNumeric(a) And IsNumeric(b) And VarType(a) <> vbString And VarType(b) <> vbString Then
+        ValuesEqualForDiff = (CDbl(a) = CDbl(b))
+    ElseIf VarType(a) = vbDate And VarType(b) = vbDate Then
+        ValuesEqualForDiff = (CDate(a) = CDate(b))
+    Else
+        ValuesEqualForDiff = (StrComp(CStr(a), CStr(b), vbBinaryCompare) = 0)
+    End If
+End Function
+
+Private Function FormatDiffValueText(ByVal V As Variant) As String
+    If IsEmpty(V) Or IsNull(V) Then
+        FormatDiffValueText = "(empty)"
+    ElseIf VarType(V) = vbString And Len(CStr(V)) = 0 Then
+        FormatDiffValueText = "(blank)"
+    Else
+        FormatDiffValueText = CStr(V)
+    End If
+End Function

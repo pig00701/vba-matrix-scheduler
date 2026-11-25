@@ -138,6 +138,8 @@ Set dfSkills = df.Explode("skills", ",")
 | `GetSparseMatrixStats(RowKeyCol, ColKeyCol, ValueCol, [IgnoreZero=True], [ZeroThreshold])` | `Function As Object` | คืนค่า Dictionary รายงานสถิติความเบาบาง (Sparsity Ratio %, NonZeroCount, ZeroCount, MemorySavedPercent) |
 | `SparseMatrixAggregate(RowKeyCol, ColKeyCol, ValueCol, [OutRowTotals], [OutColTotals], [AggFunc="SUM"])` | `Function As Double` | คำนวณผลรวมแถว (Row Total), ผลรวมคอลัมน์ (Col Total), และยอดรวมทั้งหมดในเวลา $O(\text{NonZero})$ โดยไม่ต้องจอง Grid เต็มผืน |
 | `ToSparseMatrixRange(TargetAnchorCell, RowKeyCol, ColKeyCol, ValueCol, [AggFunc="SUM"], [FillEmptyValue=0#], [ThemeName="NAVY"], [IncludeRowTotals=True], [IncludeColTotals=True], [AutoFit=True])` | `Function As cDataFrame` | ส่งออกตารางเมทริกซ์เบาบางลงบน Range พร้อมคำนวณแถวและคอลัมน์ผลรวมขอบตาราง (Marginal Totals) อัตโนมัติ |
+| `Diff(BaselineDf, KeyColumns, [CompareColumns], [IncludeUnchanged=False], [CaseSensitiveKeys=False])` | `Function As cDataFrame` | เปรียบเทียบข้อมูลระดับแถว ($O(N+M)$) ระบุสถานะ `ADDED`, `REMOVED`, `MODIFIED` (พร้อม `ChangedColumns` และ `ChangeSummary` ค่าเก่า->ใหม่) |
+| `GetDiffSummary(BaselineDf, KeyColumns, [CompareColumns], [CaseSensitiveKeys=False])` | `Function As Object` | คืนค่า Dictionary สรุปจำนวน `AddedCount`, `RemovedCount`, `ModifiedCount`, `UnchangedCount`, `TotalChanges`, `HasChanges` |
 
 ---
 
@@ -214,6 +216,7 @@ Set dfSkills = df.Explode("skills", ",")
 | `FreezeHeader([FreezeColumns=0])` | `FreezeColumns` | ตรึงแถวหัวตาราง (และคอลัมน์ซ้าย) ไว้ตลอดการเลื่อนจอ |
 | `ApplyMatrixHeatmap([MatrixRange], [PresetName="RED_YELLOW_GREEN"], [HasRowHeaders=True], [HasColHeaders=True])` | `MatrixRange, Preset` | ใส่ Conditional Formatting ไล่เฉดสี Heatmap (ColorScale) บนพื้นที่ตัวเลขของเมทริกซ์ (รองรับ `"RED_YELLOW_GREEN"`, `"GREEN_YELLOW_RED"`, `"BLUES"`, `"GREENS"`, `"HEAT"`) |
 | `ApplyMatrixDataBars([MatrixRange], [BarColor], [HasRowHeaders=True], [HasColHeaders=True], [ShowValueOnly=False])` | `MatrixRange, BarColor` | ใส่ In-Cell Data Bars บนพื้นที่ตัวเลขของเมทริกซ์เพื่อเปรียบเทียบขนาดข้อมูลด้วยสายตา |
+| `ApplyDiffStyling([StatusColKey="DiffStatus"], [ChangedColsKey="ChangedColumns"], [AddedColor], [ModifiedRowColor], [ModifiedCellColor], [RemovedColor])` | `StatusColKey, Colors` | ไฮไลต์ตารางผลลัพธ์จาก `cDataFrame.Diff`: แถว `ADDED` สีเขียว, `REMOVED` สีแดง, `MODIFIED` สีเหลืองอ่อนพร้อมเน้นสีเหลืองเข้ม+ตัวหนาเฉพาะเซลล์ที่เปลี่ยน |
 | `ConvertToTable([TableName], [TableStyle])` | `TableName, TableStyle` | แปลงพื้นที่ตารางเป็นโครงสร้าง Excel Table (`ListObject`) |
 | `ClearFormats()` | - | ล้างการจัดฟอร์แมตทั้งหมดออกจากพื้นที่ตาราง |
 

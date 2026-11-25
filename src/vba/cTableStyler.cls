@@ -2609,6 +2609,111 @@ Public Function ApplyMatrixDataBars(Optional ByVal MatrixRange As Object = Nothi
     Set ApplyMatrixDataBars = Me
 End Function
 
+' Highlights an attached Row-Level Diff output table (produced by cDataFrame.Diff) in minimal COM calls:
+' - ADDED rows: soft green; REMOVED rows: soft red; MODIFIED rows: soft amber + exact changed cells highlighted & bolded.
+Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffStatus", _
+                                 Optional ByVal ChangedColsKey As Variant = "ChangedColumns", _
+                                 Optional ByVal AddedColor As Long = -1, _
+                                 Optional ByVal ModifiedRowColor As Long = -1, _
+                                 Optional ByVal ModifiedCellColor As Long = -1, _
+                                 Optional ByVal RemovedColor As Long = -1) As cTableStyler
+    CheckAttached "ApplyDiffStyling"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set ApplyDiffStyling = Me
+        Exit Function
+    End If
+
+    Dim statusColIdx As Long, changedColIdx As Long
+    statusColIdx = ResolveColIndex(StatusColKey)
+    changedColIdx = ResolveColIndex(ChangedColsKey)
+    If statusColIdx < 1 Or statusColIdx > mColumnCount Then
+        Err.Raise 5, "cTableStyler.ApplyDiffStyling", "Status column not found."
+    End If
+
+    Dim clrAdd As Long, clrModRow As Long, clrModCell As Long, clrRem As Long
+    clrAdd = IIf(AddedColor >= 0, AddedColor, RGB(220, 252, 231))        ' Soft emerald
+    clrModRow = IIf(ModifiedRowColor >= 0, ModifiedRowColor, RGB(254, 249, 195)) ' Soft amber
+    clrModCell = IIf(ModifiedCellColor >= 0, ModifiedCellColor, RGB(253, 224, 71)) ' Vivid amber
+    clrRem = IIf(RemovedColor >= 0, RemovedColor, RGB(254, 226, 226))    ' Soft rose
+
+    Dim bodyVals As Variant
+    If mRowCount = 1 And mColumnCount = 1 Then
+        ReDim bodyVals(1 To 1, 1 To 1)
+        bodyVals(1, 1) = mDataBodyRange.Value2
+    Else
+        bodyVals = mDataBodyRange.Value2
+    End If
+
+    Dim appObj As Object
+    Set appObj = mWorksheet.Application
+
+    Dim uAdd As Object, cAdd As Long
+    Dim uModRow As Object, cModRow As Long
+    Dim uModCell As Object, cModCell As Long
+    Dim uRem As Object, cRem As Long
+
+    Dim r As Long, st As String, chgStr As String
+    Dim chgParts As Variant, pIdx As Long, colName As String, targetColIdx As Long
+    For r = 1 To mRowCount
+        st = UCase$(Trim$(CStr(bodyVals(r, statusColIdx))))
+        Select Case st
+            Case "ADDED"
+                AppendUnionAndFlush appObj, uAdd, cAdd, mDataBodyRange.Rows(r), clrAdd, False
+            Case "REMOVED"
+                AppendUnionAndFlush appObj, uRem, cRem, mDataBodyRange.Rows(r), clrRem, False
+            Case "MODIFIED"
+                AppendUnionAndFlush appObj, uModRow, cModRow, mDataBodyRange.Rows(r), clrModRow, False
+                If changedColIdx >= 1 And changedColIdx <= mColumnCount Then
+                    chgStr = Trim$(CStr(bodyVals(r, changedColIdx)))
+                    If Len(chgStr) > 0 Then
+                        chgParts = Split(chgStr, ",")
+                        For pIdx = LBound(chgParts) To UBound(chgParts)
+                            colName = Trim$(CStr(chgParts(pIdx)))
+                            If mColIndexMap.Exists(colName) Then
+                                targetColIdx = mColIndexMap.Item(colName)
+                                AppendUnionAndFlush appObj, uModCell, cModCell, mDataBodyRange.Cells(r, targetColIdx), clrModCell, True
+                            End If
+                        Next pIdx
+                    End If
+                End If
+        End Select
+    Next r
+
+    FlushUnionFill uAdd, clrAdd, False
+    FlushUnionFill uRem, clrRem, False
+    FlushUnionFill uModRow, clrModRow, False
+    FlushUnionFill uModCell, clrModCell, True
+
+    Set ApplyDiffStyling = Me
+End Function
+
+Private Sub AppendUnionAndFlush(ByVal AppObj As Object, _
+                                ByRef UnionRng As Object, _
+                                ByRef BatchCount As Long, _
+                                ByVal CellOrRowRng As Object, _
+                                ByVal FillColor As Long, _
+                                ByVal MakeBold As Boolean)
+    If UnionRng Is Nothing Then
+        Set UnionRng = CellOrRowRng
+    Else
+        Set UnionRng = AppObj.Union(UnionRng, CellOrRowRng)
+    End If
+    BatchCount = BatchCount + 1
+    If BatchCount >= 30 Then
+        FlushUnionFill UnionRng, FillColor, MakeBold
+        Set UnionRng = Nothing
+        BatchCount = 0
+    End If
+End Sub
+
+Private Sub FlushUnionFill(ByRef UnionRng As Object, ByVal FillColor As Long, ByVal MakeBold As Boolean)
+    If Not UnionRng Is Nothing Then
+        UnionRng.Interior.Color = FillColor
+        If MakeBold Then UnionRng.Font.Bold = True
+        Set UnionRng = Nothing
+    End If
+End Sub
+
 Private Sub CheckAttached(ByVal MethodName As String)
     If mWorksheet Is Nothing Or mTopLeftCell Is Nothing Then
         Err.Raise 91, "cTableStyler." & MethodName, _
