@@ -96,6 +96,7 @@ Public Function RunAllTests() As String
     Test_SparseMatrixOptimization
     Test_ThemeEngineAndModernBorders
     Test_RowLevelDataDiff
+    Test_SlicersPdfPackAndFuzzyMerge
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -4941,4 +4942,122 @@ TestFail:
     ThisWorkbook.Worksheets("DiffStyleTest").Delete
     On Error GoTo 0
     RecordFailure "Test_RowLevelDataDiff", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 54: Interactive Slicers, Split PDF Pack & Fuzzy Merge Suite
+' ------------------------------------------------------------------------------
+Private Sub Test_SlicersPdfPackAndFuzzyMerge()
+    On Error GoTo TestFail
+    LogPrint "[TEST 54] Interactive Slicers, Split PDF Pack & Fuzzy Merge Suite..."
+
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+
+    ' --------------------------------------------------------------------------
+    ' 54.1: cTableStyler.AddSlicer & AddSlicers
+    ' --------------------------------------------------------------------------
+    LogPrint "  [54.1] cTableStyler.AddSlicer & AddSlicers..."
+    On Error Resume Next
+    ThisWorkbook.Worksheets("SlicerTest").Delete
+    On Error GoTo TestFail
+
+    Dim wsS As Object
+    Set wsS = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsS.Name = "SlicerTest"
+
+    wsS.Range("B2:D2").Value = Array("Dept", "Region", "Sales")
+    wsS.Range("B3:D3").Value = Array("Eng", "North", 1000#)
+    wsS.Range("B4:D4").Value = Array("Sales", "South", 2000#)
+    wsS.Range("B5:D5").Value = Array("Eng", "South", 1500#)
+
+    Dim sty As New cTableStyler
+    sty.AttachRange wsS.Range("B2:D5"), HasHeaders:=True
+    sty.AddSlicers Array("Dept", "Region"), AnchorCell:=wsS.Range("F2"), SlicerWidth:=130#, SlicerHeight:=140#, Gap:=12#
+
+    AssertTrue wsS.ListObjects.Count = 1, "AddSlicers auto-converted range to ListObject"
+    AssertTrue ThisWorkbook.SlicerCaches.Count >= 2, "AddSlicers created at least 2 SlicerCaches"
+    AssertTrue wsS.Shapes.Count >= 2, "AddSlicers placed 2 Slicer shapes on worksheet"
+
+    ' Clean up slicer caches before deleting sheet
+    On Error Resume Next
+    Dim scIdx As Long
+    For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1
+        ThisWorkbook.SlicerCaches(scIdx).Delete
+    Next scIdx
+    wsS.Delete
+    On Error GoTo TestFail
+
+    ' --------------------------------------------------------------------------
+    ' 54.2: cReportBuilder.ExportSplitPDF
+    ' --------------------------------------------------------------------------
+    LogPrint "  [54.2] cReportBuilder.ExportSplitPDF..."
+    Dim dfPdf As New cDataFrame
+    dfPdf.AddColumn "Dept": dfPdf.AddColumn "Employee": dfPdf.AddColumn "Score"
+    dfPdf.AddRow "Engineering", "Alice", 95
+    dfPdf.AddRow "Engineering", "Bob", 88
+    dfPdf.AddRow "Marketing", "Charlie", 91
+
+    Dim pdfDir As String
+    pdfDir = Environ$("TEMP") & "\vba_pdf_pack_test"
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If fso.FolderExists(pdfDir) Then fso.DeleteFolder pdfDir, True
+
+    Dim rb As New cReportBuilder
+    Dim dfRes As cDataFrame
+    Set dfRes = rb.ExportSplitPDF(dfPdf, "Dept", pdfDir, FilePrefix:="Perf_", ThemeName:="NAVY", TitlePrefix:="Dept Report")
+
+    AssertEqual dfRes.RowCount, 2, "ExportSplitPDF produced 2 PDF records"
+    AssertEqual dfRes.Item(1, "Status"), "OK", "ExportSplitPDF group 1 status is OK"
+    AssertEqual dfRes.Item(2, "Status"), "OK", "ExportSplitPDF group 2 status is OK"
+    AssertTrue fso.FileExists(CStr(dfRes.Item(1, "PDFPath"))), "ExportSplitPDF created PDF file 1"
+    AssertTrue FileLen(CStr(dfRes.Item(1, "PDFPath"))) > 0, "ExportSplitPDF file 1 is non-empty"
+
+    On Error Resume Next
+    If fso.FolderExists(pdfDir) Then fso.DeleteFolder pdfDir, True
+    On Error GoTo TestFail
+
+    ' --------------------------------------------------------------------------
+    ' 54.3: cDataFrame.FuzzyMatchScore & FuzzyMerge
+    ' --------------------------------------------------------------------------
+    LogPrint "  [54.3] cDataFrame.FuzzyMatchScore & FuzzyMerge..."
+    Dim dfLeft As New cDataFrame
+    dfLeft.AddColumn "StaffName": dfLeft.AddColumn "Hours"
+    dfLeft.AddRow "Somchai K.", 40
+    dfLeft.AddRow "Alice Smyth", 35
+    dfLeft.AddRow "Zzz Unknown", 10
+
+    Dim dfRight As New cDataFrame
+    dfRight.AddColumn "FullName": dfRight.AddColumn "Dept"
+    dfRight.AddRow "Somchai K", "Backend"
+    dfRight.AddRow "Alice Smith", "Design"
+    LogPrint "    54.3a tables built"
+
+    Dim simScore As Double
+    simScore = dfLeft.FuzzyMatchScore("Alice Smyth", "Alice Smith")
+    LogPrint "    54.3b score=" & CStr(simScore)
+    AssertTrue simScore >= 0.9, "FuzzyMatchScore('Alice Smyth', 'Alice Smith') >= 0.9"
+
+    Dim dfFuzLeft As cDataFrame
+    Set dfFuzLeft = dfLeft.FuzzyMerge(dfRight, "StaffName", "FullName", MinSimilarity:=0.75, JoinType:="LEFT")
+    LogPrint "    54.3c FuzzyMerge LEFT rows=" & CStr(dfFuzLeft.RowCount)
+    AssertEqual dfFuzLeft.RowCount, 3, "FuzzyMerge LEFT keeps all 3 left rows"
+    AssertEqual dfFuzLeft.Item(1, "Dept"), "Backend", "FuzzyMerge matched 'Somchai K.' to 'Somchai K'"
+    AssertEqual dfFuzLeft.Item(2, "Dept"), "Design", "FuzzyMerge matched 'Alice Smyth' to 'Alice Smith'"
+    AssertTrue IsEmpty(dfFuzLeft.Item(3, "Dept")), "FuzzyMerge left unmatched row Dept empty"
+
+    Dim dfFuzInner As cDataFrame
+    Set dfFuzInner = dfLeft.FuzzyMerge(dfRight, "StaffName", "FullName", MinSimilarity:=0.75, JoinType:="INNER")
+    AssertEqual dfFuzInner.RowCount, 2, "FuzzyMerge INNER keeps only 2 matched rows"
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("SlicerTest").Delete
+    On Error GoTo 0
+    RecordFailure "Test_SlicersPdfPackAndFuzzyMerge", failErr
 End Sub

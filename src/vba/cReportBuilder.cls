@@ -1177,6 +1177,115 @@ ErrPDF:
         "Failed to export PDF to '" & OutputFilePath & "' (file may be locked/open or path invalid): " & errMsg
 End Function
 
+' Splits SourceDf by SplitColumnKey, formats each group on a clean temporary sheet, and exports a PDF pack.
+' Returns a summary cDataFrame with columns: GroupKey, RowCount, PDFPath, Status.
+Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
+                               ByVal SplitColumnKey As Variant, _
+                               ByVal OutputFolder As String, _
+                               Optional ByVal FilePrefix As String = "Report_", _
+                               Optional ByVal ThemeName As String = "NAVY", _
+                               Optional ByVal Orientation As Long = 2, _
+                               Optional ByVal TitlePrefix As String = "") As cDataFrame
+    If SourceDf Is Nothing Then
+        Err.Raise 91, SRC & ".ExportSplitPDF", "SourceDf cannot be Nothing."
+    End If
+    If Len(Trim$(OutputFolder)) = 0 Then
+        Err.Raise 5, SRC & ".ExportSplitPDF", "OutputFolder cannot be blank."
+    End If
+
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim cleanFolder As String
+    cleanFolder = Trim$(OutputFolder)
+    If Right$(cleanFolder, 1) = "\" Or Right$(cleanFolder, 1) = "/" Then
+        cleanFolder = Left$(cleanFolder, Len(cleanFolder) - 1)
+    End If
+    If Not fso.FolderExists(cleanFolder) Then
+        fso.CreateFolder cleanFolder
+    End If
+
+    Dim targetWb As Object
+    If Not mWorksheet Is Nothing Then
+        Set targetWb = mWorksheet.Parent
+    Else
+        Set targetWb = ThisWorkbook
+    End If
+
+    Dim groupsDict As Object
+    Set groupsDict = SourceDf.SplitBy(SplitColumnKey)
+
+    Dim outDf As New cDataFrame
+    outDf.AddColumn "GroupKey"
+    outDf.AddColumn "RowCount"
+    outDf.AddColumn "PDFPath"
+    outDf.AddColumn "Status"
+
+    Dim appObj As Object
+    Set appObj = targetWb.Application
+    Dim prevAlerts As Boolean, prevScreen As Boolean
+    prevAlerts = appObj.DisplayAlerts
+    prevScreen = appObj.ScreenUpdating
+    appObj.DisplayAlerts = False
+    appObj.ScreenUpdating = False
+
+    Dim grpKey As Variant, subDf As cDataFrame, wsTmp As Object
+    Dim safeKey As String, pdfPath As String, startRow As Long
+    Dim sty As cTableStyler, ps As Object
+    For Each grpKey In groupsDict.Keys
+        Set subDf = groupsDict.Item(grpKey)
+        safeKey = SanitizePdfFileToken(CStr(grpKey))
+        pdfPath = cleanFolder & "\" & FilePrefix & safeKey & ".pdf"
+
+        Set wsTmp = targetWb.Worksheets.Add(After:=targetWb.Worksheets(targetWb.Worksheets.Count))
+        startRow = 1
+        If Len(Trim$(TitlePrefix)) > 0 Then
+            wsTmp.Range("A1").Value = Trim$(TitlePrefix) & " - " & CStr(grpKey)
+            wsTmp.Range("A1").Font.Bold = True
+            wsTmp.Range("A1").Font.Size = 14
+            startRow = 3
+        End If
+
+        Set sty = subDf.ToStyledRange(wsTmp.Cells(startRow, 1), ThemeName)
+        sty.ApplyModernBorders
+        sty.AutoFitWithLimits 10, 42
+
+        On Error Resume Next
+        Set ps = wsTmp.PageSetup
+        If Not ps Is Nothing Then
+            ps.Orientation = Orientation
+            ps.Zoom = False
+            ps.FitToPagesWide = 1
+            ps.FitToPagesTall = False
+            ps.CenterHorizontally = True
+        End If
+        wsTmp.ExportAsFixedFormat Type:=0, Filename:=pdfPath, Quality:=0, _
+                                  IncludeDocProperties:=True, IgnorePrintAreas:=False, OpenAfterPublish:=False
+        Dim expErr As Long
+        expErr = Err.Number
+        Err.Clear
+        wsTmp.Delete
+        On Error GoTo 0
+
+        outDf.AddRow CStr(grpKey), subDf.RowCount, pdfPath, IIf(expErr = 0, "OK", "FAIL:" & CStr(expErr))
+    Next grpKey
+
+    appObj.DisplayAlerts = prevAlerts
+    appObj.ScreenUpdating = prevScreen
+    Set ExportSplitPDF = outDf
+End Function
+
+Private Function SanitizePdfFileToken(ByVal RawName As String) As String
+    Dim s As String
+    s = Trim$(RawName)
+    If Len(s) = 0 Then s = "Blank"
+    Dim badChars As Variant, ch As Variant
+    badChars = Array("\", "/", ":", "*", "?", """", "<", ">", "|", " ")
+    For Each ch In badChars
+        s = Replace$(s, CStr(ch), "_")
+    Next ch
+    SanitizePdfFileToken = s
+End Function
+
 ' Cleans a sheet name to adhere to Excel's 31-character limit and invalid character rules.
 Public Function SanitizeSheetName(ByVal Name As String) As String
     Dim s As String, i As Long, ch As String

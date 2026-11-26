@@ -7753,3 +7753,154 @@ Private Function FormatDiffValueText(ByVal V As Variant) As String
         FormatDiffValueText = CStr(V)
     End If
 End Function
+
+' ==============================================================================
+' Fuzzy Matching & Smart Join Engine
+' ==============================================================================
+
+' Computes normalized Levenshtein similarity score between two strings in [0.0, 1.0].
+Public Function FuzzyMatchScore(ByVal TextA As String, _
+                                ByVal TextB As String, _
+                                Optional ByVal MatchCase As Boolean = False) As Double
+    Dim fuz As New cColumn
+    FuzzyMatchScore = fuz.FuzzyMatchScore(TextA, TextB, MatchCase)
+End Function
+
+' Joins Me (Left) with RightTable using fuzzy string similarity on LeftKeyCol and RightKeyCol.
+' Exact normalized matches resolve in O(1); non-exact keys match best candidate >= MinSimilarity.
+Public Function FuzzyMerge(ByVal RightTable As cDataFrame, _
+                           ByVal LeftKeyCol As Variant, _
+                           ByVal RightKeyCol As Variant, _
+                           Optional ByVal MinSimilarity As Double = 0.75, _
+                           Optional ByVal JoinType As String = "LEFT", _
+                           Optional ByVal RightSuffix As String = "_right", _
+                           Optional ByVal IncludeScoreCol As Boolean = True, _
+                           Optional ByVal ScoreColName As String = "MatchScore") As cDataFrame
+    If RightTable Is Nothing Then
+        Err.Raise 91, "cDataFrame.FuzzyMerge", "RightTable cannot be Nothing."
+    End If
+    Dim jt As String
+    jt = UCase$(Trim$(JoinType))
+    If jt <> "LEFT" And jt <> "INNER" Then
+        Err.Raise 5, "cDataFrame.FuzzyMerge", "JoinType must be 'LEFT' or 'INNER'."
+    End If
+
+    Dim lKeyName As String, rKeyName As String
+    lKeyName = ResolveSingleColNameForDiff(Me, LeftKeyCol)
+    rKeyName = ResolveSingleColNameForDiff(RightTable, RightKeyCol)
+
+    ' 1. Index RightTable unique normalized keys -> first matching row index
+    Dim exactDict As Object
+    Set exactDict = CreateObject("Scripting.Dictionary")
+    exactDict.CompareMode = vbTextCompare
+
+    Dim rCountRight As Long
+    rCountRight = RightTable.RowCount
+    Dim rKeysNorm() As String
+    Dim rRowIdx() As Long
+    Dim rKeyCnt As Long
+    rKeyCnt = 0
+
+    Dim fuz As New cColumn
+    Dim r As Long, rawK As Variant, normK As String
+    If rCountRight > 0 Then
+        ReDim rKeysNorm(1 To rCountRight)
+        ReDim rRowIdx(1 To rCountRight)
+        For r = 1 To rCountRight
+            rawK = RightTable.Item(r, rKeyName)
+            normK = fuz.NormalizeFuzzyText(CStr(IIf(IsEmpty(rawK) Or IsNull(rawK), "", rawK)), False)
+            If Len(normK) > 0 Then
+                If Not exactDict.Exists(normK) Then
+                    exactDict.Add normK, r
+                    rKeyCnt = rKeyCnt + 1
+                    rKeysNorm(rKeyCnt) = normK
+                    rRowIdx(rKeyCnt) = r
+                End If
+            End If
+        Next r
+    End If
+
+    ' 2. Build output schema
+    Dim outDf As New cDataFrame
+    Dim leftCols() As String, rightCols() As String
+    leftCols = Me.ColumnNames()
+    rightCols = RightTable.ColumnNames()
+
+    Dim leftSet As Object
+    Set leftSet = CreateObject("Scripting.Dictionary")
+    leftSet.CompareMode = vbTextCompare
+
+    Dim c As Long
+    For c = LBound(leftCols) To UBound(leftCols)
+        outDf.AddColumn leftCols(c)
+        leftSet(leftCols(c)) = True
+    Next c
+
+    Dim rightOutNames() As String
+    ReDim rightOutNames(LBound(rightCols) To UBound(rightCols))
+    For c = LBound(rightCols) To UBound(rightCols)
+        If leftSet.Exists(rightCols(c)) Then
+            rightOutNames(c) = rightCols(c) & RightSuffix
+        Else
+            rightOutNames(c) = rightCols(c)
+        End If
+        outDf.AddColumn rightOutNames(c)
+    Next c
+
+    If IncludeScoreCol Then
+        outDf.AddColumn ScoreColName
+    End If
+
+    Dim totalCols As Long
+    totalCols = outDf.ColumnCount
+    Dim rowBuf() As Variant
+    ReDim rowBuf(1 To totalCols)
+
+    ' 3. Match each left row
+    Dim bestRow As Long, bestScore As Double, candScore As Double
+    Dim lNorm As String, j As Long, outPos As Long
+    For r = 1 To mRowCount
+        rawK = Me.Item(r, lKeyName)
+        lNorm = fuz.NormalizeFuzzyText(CStr(IIf(IsEmpty(rawK) Or IsNull(rawK), "", rawK)), False)
+        bestRow = 0
+        bestScore = 0#
+
+        If Len(lNorm) > 0 And rKeyCnt > 0 Then
+            If exactDict.Exists(lNorm) Then
+                bestRow = exactDict.Item(lNorm)
+                bestScore = 1#
+            Else
+                For j = 1 To rKeyCnt
+                    candScore = fuz.FuzzyMatchScore(lNorm, rKeysNorm(j), True)
+                    If candScore >= MinSimilarity And candScore > bestScore Then
+                        bestScore = candScore
+                        bestRow = rRowIdx(j)
+                        If bestScore >= 0.9999 Then Exit For
+                    End If
+                Next j
+            End If
+        End If
+
+        If bestRow > 0 Or jt = "LEFT" Then
+            outPos = 1
+            For c = LBound(leftCols) To UBound(leftCols)
+                rowBuf(outPos) = Me.Item(r, leftCols(c))
+                outPos = outPos + 1
+            Next c
+            For c = LBound(rightCols) To UBound(rightCols)
+                If bestRow > 0 Then
+                    rowBuf(outPos) = RightTable.Item(bestRow, rightCols(c))
+                Else
+                    rowBuf(outPos) = Empty
+                End If
+                outPos = outPos + 1
+            Next c
+            If IncludeScoreCol Then
+                rowBuf(outPos) = IIf(bestRow > 0, Round(bestScore, 4), 0#)
+            End If
+            outDf.AddRow rowBuf
+        End If
+    Next r
+
+    Set FuzzyMerge = outDf
+End Function

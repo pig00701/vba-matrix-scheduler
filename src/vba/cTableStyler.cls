@@ -2271,6 +2271,115 @@ Public Function ConvertToTable(Optional ByVal TableName As String = "", _
     Set ConvertToTable = lo
 End Function
 
+' Creates an interactive Excel Slicer bound to the attached table (auto-converts to ListObject if needed).
+Public Function AddSlicer(ByVal ColumnKey As Variant, _
+                          Optional ByVal TopLeftCell As Object = Nothing, _
+                          Optional ByVal SlicerWidth As Double = 155#, _
+                          Optional ByVal SlicerHeight As Double = 175#, _
+                          Optional ByVal NumberOfColumns As Long = 1, _
+                          Optional ByVal SlicerCaption As String = "", _
+                          Optional ByVal SlicerStyle As String = "") As Object
+    CheckAttached "AddSlicer"
+    If mListObject Is Nothing Then
+        ConvertToTable
+    End If
+
+    Dim colIdx As Long
+    colIdx = ResolveColIndex(ColumnKey)
+    If colIdx < 1 Or colIdx > mColumnCount Then
+        Err.Raise 5, "cTableStyler.AddSlicer", "Column '" & CStr(ColumnKey) & "' not found."
+    End If
+
+    Dim fieldName As String
+    fieldName = CStr(mListObject.ListColumns(colIdx).Name)
+
+    Dim anchor As Object
+    If Not TopLeftCell Is Nothing Then
+        Set anchor = TopLeftCell
+    Else
+        Set anchor = mTableRange.Offset(0, mColumnCount + 1).Cells(1, 1)
+    End If
+
+    Dim wb As Object
+    Set wb = mWorksheet.Parent
+
+    Dim sc As Object
+    Dim add2Err As String, add1Err As String
+    On Error Resume Next
+    Set sc = wb.SlicerCaches.Add2(mWorksheet.ListObjects(mListObject.Name), CStr(fieldName))
+    If Err.Number <> 0 Then add2Err = Err.Description
+    If sc Is Nothing Then
+        Err.Clear
+        Set sc = wb.SlicerCaches.Add(mWorksheet.ListObjects(mListObject.Name), CStr(fieldName))
+        If Err.Number <> 0 Then add1Err = Err.Description
+    End If
+    On Error GoTo 0
+    If sc Is Nothing Then
+        Err.Raise 1004, "cTableStyler.AddSlicer", "Failed to create SlicerCache for column '" & fieldName & "' (" & add2Err & " / " & add1Err & ")."
+    End If
+
+    Dim cap As String
+    cap = IIf(Len(Trim$(SlicerCaption)) > 0, Trim$(SlicerCaption), fieldName)
+
+    Dim sl As Object
+    Set sl = sc.Slicers.Add(wb.Worksheets(mWorksheet.Name))
+    sl.Caption = cap
+    sl.Top = anchor.Top
+    sl.Left = anchor.Left
+    sl.Width = SlicerWidth
+    sl.Height = SlicerHeight
+    If NumberOfColumns > 1 Then sl.NumberOfColumns = NumberOfColumns
+    If Len(Trim$(SlicerStyle)) > 0 Then
+        On Error Resume Next
+        sl.Style = Trim$(SlicerStyle)
+        On Error GoTo 0
+    End If
+
+    Set AddSlicer = sl
+End Function
+
+' Creates and tiles multiple interactive Slicers neatly without overlapping.
+Public Function AddSlicers(ByVal ColumnKeys As Variant, _
+                           Optional ByVal AnchorCell As Object = Nothing, _
+                           Optional ByVal SlicerWidth As Double = 155#, _
+                           Optional ByVal SlicerHeight As Double = 175#, _
+                           Optional ByVal Gap As Double = 10#, _
+                           Optional ByVal HorizontalLayout As Boolean = True, _
+                           Optional ByVal SlicerStyle As String = "") As cTableStyler
+    CheckAttached "AddSlicers"
+    Dim keys As Variant
+    If IsArray(ColumnKeys) Then
+        keys = ColumnKeys
+    Else
+        keys = Array(ColumnKeys)
+    End If
+
+    Dim startCell As Object
+    If Not AnchorCell Is Nothing Then
+        Set startCell = AnchorCell
+    Else
+        Set startCell = mTableRange.Offset(0, mColumnCount + 1).Cells(1, 1)
+    End If
+
+    Dim curLeft As Double, curTop As Double
+    curLeft = startCell.Left
+    curTop = startCell.Top
+
+    Dim i As Long, sl As Object
+    For i = LBound(keys) To UBound(keys)
+        Set sl = AddSlicer(keys(i), startCell, SlicerWidth, SlicerHeight, 1, "", SlicerStyle)
+        sl.Left = curLeft
+        sl.Top = curTop
+        If HorizontalLayout Then
+            curLeft = curLeft + SlicerWidth + Gap
+        Else
+            curTop = curTop + SlicerHeight + Gap
+        End If
+    Next i
+
+    Set AddSlicers = Me
+End Function
+
 ' Highlights cells in DataBodyRange corresponding to validation errors in Validator.Errors.
 Public Function HighlightValidationErrors(ByVal Validator As cDataValidator, _
                                           Optional ByVal FillColor As Long = 13551615, _

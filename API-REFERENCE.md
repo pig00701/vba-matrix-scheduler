@@ -96,6 +96,8 @@ df.CoerceDate "order_date"
 | `MatrixDiff(ActualOrTargetDf, RowKeyCol, ColKeyCol, ValueCol, [TargetValueCol], [DiffColName], [DiffMode], [IncludePctDiff], [PctDiffColName])` | `Function As cDataFrame` | คำนวณส่วนต่างเมทริกซ์ (Plan vs Actual) ใน RAM พร้อมจับคู่ `(RowKey, ColKey)` และคำนวณ % Variance อัตโนมัติ |
 | `GroupBy(GroupCols, AggCols, AggFuncs)` | `Function As cDataFrame` | จัดกลุ่ม Aggregation (`SUM`, `COUNT`, `AVG`, `MIN`, `MAX`, `MEDIAN`, `STD`, `NUNIQUE`) |
 | `Merge(RightTable, [OnKey], [How="INNER"], [LeftOn], [RightOn])` | `Function As cDataFrame` | รวมตาราง (`INNER`, `LEFT`, `RIGHT`, `FULL`, `LEFT_ANTI`, `LEFT_SEMI`, `CROSS`) |
+| `FuzzyMatchScore(TextA, TextB, [MatchCase=False])` | `Function As Double` | คำนวณความคล้ายของข้อความด้วย Levenshtein Similarity ในช่วง `0.0` ถึง `1.0` |
+| `FuzzyMerge(RightTable, LeftKeyCol, RightKeyCol, [MinSimilarity=0.75], [JoinType="LEFT"], [RightSuffix="_right"], [IncludeScoreCol=True], [ScoreColName="MatchScore"])` | `Function As cDataFrame` | รวมตารางแบบ Smart Fuzzy Join สำหรับข้อมูลที่สะกดต่างกันเล็กน้อยหรือเว้นวรรคเกิน พร้อมคอลัมน์คะแนน `MatchScore` |
 | `NLargest(N, ColumnKey)` / `NSmallest(N, ColumnKey)` | `Function As cDataFrame` | คัดเลือก N แถวแรกที่มีค่าสูงสุดหรือต่ำสุด |
 | `Sample(N, [Seed=-1])` | `Function As cDataFrame` | สุ่มตัวอย่าง N แถวแบบ Fisher-Yates shuffle |
 
@@ -218,6 +220,8 @@ Set dfSkills = df.Explode("skills", ",")
 | `ApplyMatrixDataBars([MatrixRange], [BarColor], [HasRowHeaders=True], [HasColHeaders=True], [ShowValueOnly=False])` | `MatrixRange, BarColor` | ใส่ In-Cell Data Bars บนพื้นที่ตัวเลขของเมทริกซ์เพื่อเปรียบเทียบขนาดข้อมูลด้วยสายตา |
 | `ApplyDiffStyling([StatusColKey="DiffStatus"], [ChangedColsKey="ChangedColumns"], [AddedColor], [ModifiedRowColor], [ModifiedCellColor], [RemovedColor])` | `StatusColKey, Colors` | ไฮไลต์ตารางผลลัพธ์จาก `cDataFrame.Diff`: แถว `ADDED` สีเขียว, `REMOVED` สีแดง, `MODIFIED` สีเหลืองอ่อนพร้อมเน้นสีเหลืองเข้ม+ตัวหนาเฉพาะเซลล์ที่เปลี่ยน |
 | `ConvertToTable([TableName], [TableStyle])` | `TableName, TableStyle` | แปลงพื้นที่ตารางเป็นโครงสร้าง Excel Table (`ListObject`) |
+| `AddSlicer(ColumnKey, [TopLeftCell], [SlicerWidth], [SlicerHeight], [NumberOfColumns], [SlicerCaption], [SlicerStyle])` | `ColKey, Position, Size` | สร้างปุ่ม Interactive Slicer ผูกกับตาราง `ListObject` (แปลงให้อัตโนมัติหากยังเป็น Range) |
+| `AddSlicers(ColumnKeys, [AnchorCell], [SlicerWidth], [SlicerHeight], [Gap], [HorizontalLayout=True], [SlicerStyle])` | `ColKeys, AnchorCell, Layout` | สร้างและจัดเรียงหลาย Slicers แบบเรียงต่อกันไม่ซ้อนทับในคำสั่งเดียว |
 | `ClearFormats()` | - | ล้างการจัดฟอร์แมตทั้งหมดออกจากพื้นที่ตาราง |
 
 ```vba
@@ -319,6 +323,7 @@ fe.ApplyTwoWayMatrixLookupToRange TargetCellOrRange:=ws.Range("F6"), _
 | `AddImage(ImagePath, [Left], [Top], [Width], [Height])` | แทรกโลโก้หรือรูปภาพประกอบรายงาน |
 | `BuildMultiSheetReport(DataFrame, SplitCol, ...)` | แตกตารางแยกออกเป็นรายแผ่นงานตามกลุ่มข้อมูลอัตโนมัติ |
 | `ExportPDF(FilePath, [Orientation])` | แปลงชีตรายงานเป็นเอกสารไฟล์ PDF พร้อมตั้งค่าหน้ากระดาษ |
+| `ExportSplitPDF(SourceDf, SplitColumnKey, OutputFolder, [FilePrefix="Report_"], [ThemeName="NAVY"], [Orientation=2], [TitlePrefix=""])` | แตกข้อมูลตามกลุ่ม จัดสไตล์และตั้งค่าหน้ากระดาษ แล้วส่งออกเป็นชุดไฟล์ PDF แยกรายกลุ่มอัตโนมัติ (One-Click PDF Report Pack) |
 
 ```vba
 Dim rb As New cReportBuilder

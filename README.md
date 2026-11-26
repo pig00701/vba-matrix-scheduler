@@ -1010,6 +1010,27 @@ styler.ApplyDiffStyling
 styler.AutoFitWithLimits 12, 45
 ```
 
+### Example 28: Interactive Slicers, One-Click Split PDF Pack & Fuzzy Merge
+
+```vb
+' --- 1. Interactive Dashboard Slicers (auto-converts Range to ListObject) ---
+Dim sty As New cTableStyler
+sty.AttachRange ws.Range("B2:E50"), HasHeaders:=True
+sty.ApplyFullTheme "NAVY"
+sty.AddSlicers Array("Department", "Status"), AnchorCell:=ws.Range("G2"), HorizontalLayout:=True
+
+' --- 2. One-Click Split PDF Report Pack (per Department) ---
+Dim rb As New cReportBuilder
+Dim dfPdfSummary As cDataFrame
+Set dfPdfSummary = rb.ExportSplitPDF(dfAll, "Department", "C:\Reports\2026-11", _
+                                     FilePrefix:="Dept_", ThemeName:="CHARCOAL_GOLD", TitlePrefix:="Monthly Review")
+
+' --- 3. Fuzzy Merge for Messy Names (Levenshtein Similarity) ---
+Dim dfMatched As cDataFrame
+Set dfMatched = dfTimesheet.FuzzyMerge(dfMasterStaff, "StaffName", "FullName", _
+                                       MinSimilarity:=0.75, JoinType:="LEFT", IncludeScoreCol:=True)
+```
+
 ---
 
 ## 6. End-to-End Demo Use-Cases (`mDemoWorkflow.bas`)

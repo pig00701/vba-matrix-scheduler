@@ -2706,3 +2706,90 @@ Public Function Clone() As cColumn
     Set Clone = copyCol
 End Function
 
+' Computes normalized Levenshtein similarity score between two strings in [0.0, 1.0].
+Public Function FuzzyMatchScore(ByVal TextA As String, _
+                                ByVal TextB As String, _
+                                Optional ByVal MatchCase As Boolean = False) As Double
+    Dim sA As String
+    Dim sB As String
+    Dim aLen As Long
+    Dim bLen As Long
+    Dim maxLen As Long
+    Dim dist As Long
+
+    sA = NormalizeFuzzyText(TextA, MatchCase)
+    sB = NormalizeFuzzyText(TextB, MatchCase)
+    aLen = Len(sA)
+    bLen = Len(sB)
+
+    If aLen = 0 And bLen = 0 Then
+        FuzzyMatchScore = 1#
+        Exit Function
+    End If
+    If aLen = 0 Or bLen = 0 Then
+        FuzzyMatchScore = 0#
+        Exit Function
+    End If
+    If sA = sB Then
+        FuzzyMatchScore = 1#
+        Exit Function
+    End If
+
+    If aLen > bLen Then
+        maxLen = aLen
+    Else
+        maxLen = bLen
+    End If
+    dist = LevenshteinDistance(sA, sB)
+    FuzzyMatchScore = 1# - (CDbl(dist) / CDbl(maxLen))
+End Function
+
+Public Function NormalizeFuzzyText(ByVal RawText As String, ByVal MatchCase As Boolean) As String
+    Dim s As String
+    s = Trim$(RawText)
+    Do While InStr(1, s, "  ", vbBinaryCompare) > 0
+        s = Replace$(s, "  ", " ")
+    Loop
+    If Not MatchCase Then s = LCase$(s)
+    NormalizeFuzzyText = s
+End Function
+
+Private Function LevenshteinDistance(ByVal S1 As String, ByVal S2 As String) As Long
+    Dim n As Long, m As Long
+    n = Len(S1)
+    m = Len(S2)
+    If n = 0 Then LevenshteinDistance = m: Exit Function
+    If m = 0 Then LevenshteinDistance = n: Exit Function
+
+    Dim prevRow() As Long, currRow() As Long
+    ReDim prevRow(0 To m)
+    ReDim currRow(0 To m)
+
+    Dim i As Long, j As Long, cost As Long
+    Dim delCost As Long, insCost As Long, subCost As Long, minC As Long
+    Dim ch1 As String
+    For j = 0 To m
+        prevRow(j) = j
+    Next j
+
+    For i = 1 To n
+        currRow(0) = i
+        ch1 = Mid$(S1, i, 1)
+        For j = 1 To m
+            cost = IIf(ch1 = Mid$(S2, j, 1), 0, 1)
+            delCost = prevRow(j) + 1
+            insCost = currRow(j - 1) + 1
+            subCost = prevRow(j - 1) + cost
+            minC = delCost
+            If insCost < minC Then minC = insCost
+            If subCost < minC Then minC = subCost
+            currRow(j) = minC
+        Next j
+        For j = 0 To m
+            prevRow(j) = currRow(j)
+        Next j
+    Next i
+
+    LevenshteinDistance = prevRow(m)
+End Function
+
