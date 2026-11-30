@@ -5412,6 +5412,33 @@ Private Sub Test_EdgeCaseHardening()
     AssertTrue cntStyled >= 1, "ApplyBatchStylesFromTable skipped protected sheet and styled target"
     AssertTrue CLng(wsD.Range("M2").Interior.Color) <> RGB(31, 78, 121), "ApplyBatchStylesFromTable did not style ListObject config itself"
 
+    ' 58.5: FuzzyMerge with #N/A keys + ExportSplitPDF nested folder & filename collision
+    Dim dfFuzL As New cDataFrame, dfFuzR As New cDataFrame
+    dfFuzL.AddColumn "K": dfFuzL.AddColumn "V"
+    dfFuzL.AddRow CVErr(2042), 1: dfFuzL.AddRow "Alice Smyth", 2
+    dfFuzR.AddColumn "K": dfFuzR.AddColumn "Dept"
+    dfFuzR.AddRow CVErr(2042), "ErrDept": dfFuzR.AddRow "Alice Smith", "Design"
+    Dim dfFuzRes As cDataFrame
+    Set dfFuzRes = dfFuzL.FuzzyMerge(dfFuzR, "K", "K", 0.75, "LEFT")
+    AssertEqual dfFuzRes.RowCount, 2, "FuzzyMerge survived #N/A keys cleanly"
+    AssertEqual dfFuzRes.Item(2, "Dept"), "Design", "FuzzyMerge still matched valid key after #N/A row"
+
+    Dim dfColPdf As New cDataFrame
+    dfColPdf.AddColumn "Grp": dfColPdf.AddColumn "Val"
+    dfColPdf.AddRow "R&D / A", 10
+    dfColPdf.AddRow "R&D : A", 20
+    Dim fsoEdge As Object: Set fsoEdge = CreateObject("Scripting.FileSystemObject")
+    Dim nestedBase As String: nestedBase = Environ$("TEMP") & "\vba_pdf_nested_test"
+    If fsoEdge.FolderExists(nestedBase) Then fsoEdge.DeleteFolder nestedBase, True
+    Dim rbEdge As New cReportBuilder
+    Dim dfPdfOut As cDataFrame
+    Set dfPdfOut = rbEdge.ExportSplitPDF(dfColPdf, "Grp", nestedBase & "\2026\11", "Edge_")
+    AssertEqual dfPdfOut.RowCount, 2, "ExportSplitPDF created 2 PDFs in nested non-existent folder"
+    AssertTrue CStr(dfPdfOut.Item(1, "PDFPath")) <> CStr(dfPdfOut.Item(2, "PDFPath")), "ExportSplitPDF avoided filename collision"
+    On Error Resume Next
+    If fsoEdge.FolderExists(nestedBase) Then fsoEdge.DeleteFolder nestedBase, True
+    On Error GoTo TestFail
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1

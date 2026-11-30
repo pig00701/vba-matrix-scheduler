@@ -1200,9 +1200,7 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
     If Right$(cleanFolder, 1) = "\" Or Right$(cleanFolder, 1) = "/" Then
         cleanFolder = Left$(cleanFolder, Len(cleanFolder) - 1)
     End If
-    If Not fso.FolderExists(cleanFolder) Then
-        fso.CreateFolder cleanFolder
-    End If
+    EnsureFolderExists fso, cleanFolder
 
     Dim targetWb As Object
     If Not mWorksheet Is Nothing Then
@@ -1228,13 +1226,25 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
     appObj.DisplayAlerts = False
     appObj.ScreenUpdating = False
 
+    Dim usedPaths As Object
+    Set usedPaths = CreateObject("Scripting.Dictionary")
+    usedPaths.CompareMode = vbTextCompare
+
     Dim grpKey As Variant, subDf As cDataFrame, wsTmp As Object
-    Dim safeKey As String, pdfPath As String, startRow As Long
+    Dim safeKey As String, baseToken As String, pdfPath As String, startRow As Long, dupIdx As Long
     Dim sty As cTableStyler, ps As Object
     For Each grpKey In groupsDict.Keys
         Set subDf = groupsDict.Item(grpKey)
-        safeKey = SanitizePdfFileToken(CStr(grpKey))
+        baseToken = SanitizePdfFileToken(CStr(grpKey))
+        safeKey = baseToken
         pdfPath = cleanFolder & "\" & FilePrefix & safeKey & ".pdf"
+        dupIdx = 2
+        Do While usedPaths.Exists(pdfPath)
+            safeKey = baseToken & "_" & CStr(dupIdx)
+            pdfPath = cleanFolder & "\" & FilePrefix & safeKey & ".pdf"
+            dupIdx = dupIdx + 1
+        Loop
+        usedPaths.Add pdfPath, True
 
         Set wsTmp = targetWb.Worksheets.Add(After:=targetWb.Worksheets(targetWb.Worksheets.Count))
         startRow = 1
@@ -1285,6 +1295,17 @@ Private Function SanitizePdfFileToken(ByVal RawName As String) As String
     Next ch
     SanitizePdfFileToken = s
 End Function
+
+Private Sub EnsureFolderExists(ByVal Fso As Object, ByVal FolderPath As String)
+    If Len(FolderPath) = 0 Then Exit Sub
+    If Fso.FolderExists(FolderPath) Then Exit Sub
+    Dim parentPath As String
+    parentPath = Fso.GetParentFolderName(FolderPath)
+    If Len(parentPath) > 0 And Not Fso.FolderExists(parentPath) Then
+        EnsureFolderExists Fso, parentPath
+    End If
+    Fso.CreateFolder FolderPath
+End Sub
 
 ' Cleans a sheet name to adhere to Excel's 31-character limit and invalid character rules.
 Public Function SanitizeSheetName(ByVal Name As String) As String
