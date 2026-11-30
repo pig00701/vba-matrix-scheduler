@@ -97,6 +97,7 @@ Public Function RunAllTests() As String
     Test_ThemeEngineAndModernBorders
     Test_RowLevelDataDiff
     Test_SlicersPdfPackAndFuzzyMerge
+    Test_DynamicZeroConfigStyling
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5060,4 +5061,92 @@ TestFail:
     ThisWorkbook.Worksheets("SlicerTest").Delete
     On Error GoTo 0
     RecordFailure "Test_SlicersPdfPackAndFuzzyMerge", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 55: Dynamic Zero-Config, AutoColorTags, ApplyStyleSpec & Table Rules
+' ------------------------------------------------------------------------------
+Private Sub Test_DynamicZeroConfigStyling()
+    On Error GoTo TestFail
+    LogPrint "[TEST 55] Dynamic Zero-Config, AutoColorTags & ApplyStyleSpec Suite..."
+
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("DynStyleTest").Delete
+    On Error GoTo TestFail
+
+    Dim ws As Object
+    Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws.Name = "DynStyleTest"
+
+    ' 55.1: AutoStyle
+    LogPrint "  [55.1] cTableStyler.AutoStyle..."
+    ws.Range("B2:G2").Value = Array("EmpID", "Department", "JoinDate", "Budget", "CompletionRate", "Status")
+    ws.Range("B3:G3").Value = Array("E01", "Eng", DateSerial(2025, 1, 15), 50000#, 0.85, "Done")
+    ws.Range("B4:G4").Value = Array("E02", "Sales", DateSerial(2025, 3, 20), 30000#, 0.45, "Pending")
+    ws.Range("B5:G5").Value = Array("E03", "Eng", DateSerial(2025, 6, 1), 40000#, 0.25, "Blocked")
+    ws.Range("B6:G6").Value = Array("Total", "", "", 120000#, 0.52, "")
+
+    Dim sty As New cTableStyler
+    sty.AttachRange ws.Range("B2:G6"), HasHeaders:=True
+    sty.AutoStyle ThemeName:="NAVY", CurrencySymbol:="$", AddDataBarsOnPct:=True, AutoFit:=True
+
+    AssertEqual CLng(ws.Range("B2").Interior.Color), RGB(31, 78, 121), "AutoStyle applied NAVY header"
+    AssertEqual ws.Range("D3").NumberFormat, "yyyy-mm-dd", "AutoStyle formatted JoinDate as yyyy-mm-dd"
+    AssertTrue InStr(1, CStr(ws.Range("E3").NumberFormat), "$", vbBinaryCompare) > 0, "AutoStyle formatted Budget as currency"
+    AssertEqual ws.Range("F3").NumberFormat, "0.0%", "AutoStyle formatted CompletionRate as 0.0%"
+    AssertTrue ws.Range("F3:F6").FormatConditions.Count > 0, "AutoStyle added DataBars on CompletionRate"
+    AssertTrue ws.Range("B6").Font.Bold, "AutoStyle detected Total row and bolded it"
+    AssertEqual ws.Range("B6").Borders(9).LineStyle, -4119, "AutoStyle applied xlDouble bottom border on Total row"
+
+    ' 55.2: AutoColorTags
+    LogPrint "  [55.2] cTableStyler.AutoColorTags..."
+    sty.AutoColorTags "Department"
+    AssertEqual CLng(ws.Range("C3").Interior.Color), CLng(ws.Range("C5").Interior.Color), "AutoColorTags gave same tag color to matching 'Eng' cells"
+    AssertTrue CLng(ws.Range("C3").Interior.Color) <> CLng(ws.Range("C4").Interior.Color), "AutoColorTags gave distinct color to 'Sales' vs 'Eng'"
+    AssertTrue ws.Range("C3").Font.Bold, "AutoColorTags bolded tag text"
+
+    ' 55.3: ApplyStyleSpec (1-Line DSL)
+    LogPrint "  [55.3] cTableStyler.ApplyStyleSpec..."
+    ws.Range("I2:K4").Value = Array("Team", "Amount", "Tag")
+    ws.Range("I3:K3").Value = Array("Alpha", 1500#, "Core")
+    ws.Range("I4:K4").Value = Array("Beta", 2500#, "Edge")
+
+    Dim stySpec As New cTableStyler
+    stySpec.AttachRange ws.Range("I2:K4"), HasHeaders:=True
+    stySpec.ApplyStyleSpec "theme=CHARCOAL_GOLD; headerheight=28; rowheight=20; tags=Tag; money=Amount; autofit=true"
+
+    AssertEqual CLng(ws.Range("I2").Interior.Color), RGB(44, 62, 80), "ApplyStyleSpec applied CHARCOAL_GOLD header"
+    AssertEqual CLng(ws.Rows(2).RowHeight), 28&, "ApplyStyleSpec set headerheight=28"
+    AssertEqual CLng(ws.Rows(3).RowHeight), 20&, "ApplyStyleSpec set rowheight=20"
+    AssertTrue InStr(1, CStr(ws.Range("J3").NumberFormat), "$", vbBinaryCompare) > 0, "ApplyStyleSpec formatted Amount as currency"
+
+    ' 55.4: Upgraded ApplyStyleFromTable rules (FULLTHEME, AUTOTAGS, STYLESPEC)
+    LogPrint "  [55.4] Upgraded ApplyStyleFromTable rules..."
+    Dim dfRules As New cDataFrame
+    dfRules.AddColumn "RuleType": dfRules.AddColumn "Target": dfRules.AddColumn "Value"
+    dfRules.AddRow "FULLTHEME", "", "EMERALD"
+    dfRules.AddRow "AUTOTAGS", "Team", ""
+    dfRules.AddRow "STYLESPEC", "", "rowheight=22"
+
+    stySpec.ApplyStyleFromTable dfRules
+    AssertEqual CLng(ws.Range("I2").Interior.Color), RGB(39, 110, 80), "ApplyStyleFromTable FULLTHEME applied EMERALD"
+    AssertEqual CLng(ws.Rows(3).RowHeight), 22&, "ApplyStyleFromTable STYLESPEC applied rowheight=22"
+    AssertTrue CLng(ws.Range("I3").Interior.Color) <> CLng(ws.Range("I4").Interior.Color), "ApplyStyleFromTable AUTOTAGS colored Team tags"
+
+    On Error Resume Next
+    ws.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("DynStyleTest").Delete
+    On Error GoTo 0
+    RecordFailure "Test_DynamicZeroConfigStyling", failErr
 End Sub

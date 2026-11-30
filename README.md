@@ -1031,6 +1031,21 @@ Set dfMatched = dfTimesheet.FuzzyMerge(dfMasterStaff, "StaffName", "FullName", _
                                        MinSimilarity:=0.75, JoinType:="LEFT", IncludeScoreCol:=True)
 ```
 
+### Example 29: Zero-Config `AutoStyle`, `AutoColorTags` & 1-Line `ApplyStyleSpec`
+
+```vb
+' --- 1. Zero-Config AutoStyle (auto-detects Money, %, Dates, Status keywords & Total row) ---
+Dim sty As New cTableStyler
+sty.AttachRange ws.Range("B2:G20"), HasHeaders:=True
+sty.AutoStyle ThemeName:="NAVY", CurrencySymbol:="$", AddDataBarsOnPct:=True, AutoFit:=True
+
+' --- 2. Notion/Airtable-Style AutoColorTags for categorical columns ---
+sty.AutoColorTags "Department"
+
+' --- 3. Compact 1-Line DSL Spec ---
+sty.ApplyStyleSpec "theme=CHARCOAL_GOLD; headerheight=28; rowheight=20; tags=Department; money=Budget; autofit=true"
+```
+
 ---
 
 ## 6. End-to-End Demo Use-Cases (`mDemoWorkflow.bas`)

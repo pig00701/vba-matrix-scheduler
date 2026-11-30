@@ -1992,6 +1992,28 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 End If
             Case "AUTOFIT"
                 Me.AutoFitColumns IIf(IsNumeric(paramVal), CDbl(paramVal), 3#)
+            Case "FULLTHEME"
+                Dim ftName As String
+                ftName = IIf(Len(paramVal) > 0, paramVal, IIf(Len(targetVal) > 0, targetVal, "NAVY"))
+                Me.ApplyFullTheme ftName, True, True, True
+            Case "MODERNBORDERS"
+                If fillClr >= 0 Then Me.ApplyModernBorders fillClr Else Me.ApplyModernBorders
+            Case "CLEARBORDERS"
+                Me.ClearBorders
+            Case "DIFFSTYLE", "APPLYDIFFSTYLING"
+                Me.ApplyDiffStyling
+            Case "AUTOSTYLE"
+                Dim asTheme As String
+                asTheme = IIf(Len(paramVal) > 0, paramVal, IIf(Len(targetVal) > 0, targetVal, "NAVY"))
+                Me.AutoStyle asTheme
+            Case "AUTOTAGS", "AUTOCOLORTAGS"
+                If Len(targetVal) > 0 Then Me.AutoColorTags targetVal
+            Case "SLICER", "SLICERS"
+                If Len(targetVal) > 0 Then Me.AddSlicers Split(targetVal, ",")
+            Case "STYLESPEC", "SPEC"
+                Dim specTxt As String
+                specTxt = IIf(Len(paramVal) > 0, paramVal, targetVal)
+                If Len(specTxt) > 0 Then Me.ApplyStyleSpec specTxt
         End Select
 NextStyleRow:
     Next r
@@ -2821,6 +2843,312 @@ Private Sub FlushUnionFill(ByRef UnionRng As Object, ByVal FillColor As Long, By
         If MakeBold Then UnionRng.Font.Bold = True
         Set UnionRng = Nothing
     End If
+End Sub
+
+' ==============================================================================
+' Dynamic Zero-Config & DSL Styling (AutoStyle, AutoColorTags, ApplyStyleSpec)
+' ==============================================================================
+
+' Automatically styles an entire table by inspecting headers and sample cell types:
+' applies executive theme + modern borders + zebra, formats money/percent/date columns,
+' highlights status keywords, styles Total last row, and auto-fits columns.
+Public Function AutoStyle(Optional ByVal ThemeName As String = "NAVY", _
+                          Optional ByVal CurrencySymbol As String = "", _
+                          Optional ByVal AddDataBarsOnPct As Boolean = True, _
+                          Optional ByVal AutoFit As Boolean = True, _
+                          Optional ByVal FreezeHdr As Boolean = False) As cTableStyler
+    CheckAttached "AutoStyle"
+    Me.ApplyFullTheme ThemeName, ApplyZebra:=True, ApplyBorders:=True, ModernBorders:=True
+
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Or mColumnCount = 0 Then
+        If AutoFit Then Me.AutoFitWithLimits 10, 42
+        Set AutoStyle = Me
+        Exit Function
+    End If
+
+    Dim hdrNames() As String
+    ReDim hdrNames(1 To mColumnCount)
+    Dim c As Long
+    If Not mHeaderRange Is Nothing Then
+        Dim hVals As Variant
+        If mColumnCount = 1 Then
+            hdrNames(1) = CStr(mHeaderRange.Value2)
+        Else
+            hVals = mHeaderRange.Value2
+            For c = 1 To mColumnCount
+                hdrNames(c) = CStr(hVals(1, c))
+            Next c
+        End If
+    End If
+
+    Dim bodyVals As Variant
+    If mRowCount = 1 And mColumnCount = 1 Then
+        ReDim bodyVals(1 To 1, 1 To 1)
+        bodyVals(1, 1) = mDataBodyRange.Value2
+    Else
+        bodyVals = mDataBodyRange.Value2
+    End If
+
+    Dim ucHdr As String, sampleNum As Boolean, sampleDate As Boolean, r As Long, v As Variant
+    Dim sampleLimit As Long
+    sampleLimit = IIf(mRowCount < 20, mRowCount, 20)
+
+    For c = 1 To mColumnCount
+        ucHdr = UCase$(Trim$(hdrNames(c)))
+        sampleNum = False
+        sampleDate = False
+        For r = 1 To sampleLimit
+            v = bodyVals(r, c)
+            If Not IsEmpty(v) And Not IsNull(v) And Not IsError(v) Then
+                If VarType(v) = vbDate Then
+                    sampleDate = True
+                ElseIf IsNumeric(v) And VarType(v) <> vbBoolean And VarType(v) <> vbString Then
+                    sampleNum = True
+                End If
+            End If
+        Next r
+
+        If MatchesAnyPattern(ucHdr, Array("*PCT*", "*PERCENT*", "*RATE*", "*%*", "*PROGRESS*", "*COMPLETION*", "*MARGIN*", "*RATIO*", "*SHARE*")) And sampleNum Then
+            Me.FormatAsPercent c, 1
+            Me.AlignColumn c, -4152 ' xlRight
+            If AddDataBarsOnPct Then Me.ApplyDataBars c
+        ElseIf MatchesAnyPattern(ucHdr, Array("*BUDGET*", "*SALARY*", "*AMOUNT*", "*PRICE*", "*REVENUE*", "*COST*", "*VARIANCE*", "*SALES*", "*PROFIT*", "*INCOME*", "*EXPENSE*", "*TOTAL*")) And sampleNum Then
+            If Len(CurrencySymbol) > 0 Then
+                Me.FormatAsCurrency c, CurrencySymbol
+            Else
+                Me.FormatColumn c, "#,##0.00"
+            End If
+            Me.AlignColumn c, -4152 ' xlRight
+        ElseIf MatchesAnyPattern(ucHdr, Array("*DATE*", "*DUE*", "*DEADLINE*", "*CREATED*", "*UPDATED*", "*START*", "*END*")) Or sampleDate Then
+            Me.FormatAsDate c, "yyyy-mm-dd"
+            Me.AlignColumn c, -4108 ' xlCenter
+        ElseIf MatchesAnyPattern(ucHdr, Array("*STATUS*", "*STATE*", "*RESULT*", "*HEALTH*", "*PRIORITY*")) Then
+            Me.AlignColumn c, -4108 ' xlCenter
+            HighlightStatusKeywords c
+        ElseIf MatchesAnyPattern(ucHdr, Array("ID", "*_ID", "*CODE*", "*KEY*")) Then
+            Me.AlignColumn c, -4108 ' xlCenter
+        ElseIf sampleNum Then
+            Me.AlignColumn c, -4152 ' xlRight
+        End If
+    Next c
+
+    ' Auto-detect Total / Summary last row
+    If mRowCount >= 2 Then
+        Dim lastFirst As String
+        lastFirst = UCase$(Trim$(CStr(bodyVals(mRowCount, 1))))
+        If Left$(lastFirst, 5) = "TOTAL" Or Left$(lastFirst, 11) = "GRAND TOTAL" Or Left$(lastFirst, 7) = "SUMMARY" Then
+            Me.HighlightTotalRow TopBorder:=True, DoubleBottomBorder:=True
+        End If
+    End If
+
+    If AutoFit Then Me.AutoFitWithLimits 10, 42
+    If FreezeHdr Then Me.FreezeHeader
+    Set AutoStyle = Me
+End Function
+
+' Assigns distinct Notion/Airtable-style pastel badge colors per unique value in ColumnKeyOrPattern.
+Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
+                              Optional ByVal BoldText As Boolean = True) As cTableStyler
+    CheckAttached "AutoColorTags"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set AutoColorTags = Me
+        Exit Function
+    End If
+
+    Dim colIndices() As Long
+    colIndices = ResolveColIndices(ColumnKeyOrPattern)
+    If UBound(colIndices) < LBound(colIndices) Then
+        Set AutoColorTags = Me
+        Exit Function
+    End If
+
+    Dim bodyVals As Variant
+    If mRowCount = 1 And mColumnCount = 1 Then
+        ReDim bodyVals(1 To 1, 1 To 1)
+        bodyVals(1, 1) = mDataBodyRange.Value2
+    Else
+        bodyVals = mDataBodyRange.Value2
+    End If
+
+    ' 10 curated pastel badge pairs (FillColor, FontColor)
+    Dim palFills(0 To 9) As Long, palFonts(0 To 9) As Long
+    palFills(0) = RGB(224, 242, 254): palFonts(0) = RGB(7, 89, 133)    ' Sky
+    palFills(1) = RGB(220, 252, 231): palFonts(1) = RGB(22, 101, 52)   ' Emerald
+    palFills(2) = RGB(254, 243, 199): palFonts(2) = RGB(146, 64, 14)   ' Amber
+    palFills(3) = RGB(254, 226, 226): palFonts(3) = RGB(153, 27, 27)   ' Rose
+    palFills(4) = RGB(243, 232, 255): palFonts(4) = RGB(107, 33, 168)  ' Purple
+    palFills(5) = RGB(204, 251, 241): palFonts(5) = RGB(17, 94, 89)    ' Teal
+    palFills(6) = RGB(224, 231, 255): palFonts(6) = RGB(55, 48, 163)   ' Indigo
+    palFills(7) = RGB(255, 237, 213): palFonts(7) = RGB(154, 52, 18)   ' Orange
+    palFills(8) = RGB(252, 231, 243): palFonts(8) = RGB(157, 23, 77)   ' Pink
+    palFills(9) = RGB(241, 245, 249): palFonts(9) = RGB(51, 65, 85)    ' Slate
+
+    Dim tagMap As Object
+    Set tagMap = CreateObject("Scripting.Dictionary")
+    tagMap.CompareMode = vbTextCompare
+
+    Dim appObj As Object
+    Set appObj = mWorksheet.Application
+
+    Dim unionArr(0 To 9) As Object
+    Dim batchArr(0 To 9) As Long
+    Dim nextPalIdx As Long
+    nextPalIdx = 0
+
+    Dim i As Long, cIdx As Long, r As Long, keyStr As String, pSlot As Long
+    For i = LBound(colIndices) To UBound(colIndices)
+        cIdx = colIndices(i)
+        If cIdx >= 1 And cIdx <= mColumnCount Then
+            For r = 1 To mRowCount
+                If Not IsEmpty(bodyVals(r, cIdx)) And Not IsNull(bodyVals(r, cIdx)) Then
+                    keyStr = Trim$(CStr(bodyVals(r, cIdx)))
+                    If Len(keyStr) > 0 Then
+                        If tagMap.Exists(keyStr) Then
+                            pSlot = CLng(tagMap.Item(keyStr))
+                        Else
+                            pSlot = nextPalIdx Mod 10
+                            tagMap.Add keyStr, pSlot
+                            nextPalIdx = nextPalIdx + 1
+                        End If
+
+                        If unionArr(pSlot) Is Nothing Then
+                            Set unionArr(pSlot) = mDataBodyRange.Cells(r, cIdx)
+                        Else
+                            Set unionArr(pSlot) = appObj.Union(unionArr(pSlot), mDataBodyRange.Cells(r, cIdx))
+                        End If
+                        batchArr(pSlot) = batchArr(pSlot) + 1
+                        If batchArr(pSlot) >= 30 Then
+                            unionArr(pSlot).Interior.Color = palFills(pSlot)
+                            unionArr(pSlot).Font.Color = palFonts(pSlot)
+                            If BoldText Then unionArr(pSlot).Font.Bold = True
+                            Set unionArr(pSlot) = Nothing
+                            batchArr(pSlot) = 0
+                        End If
+                    End If
+                End If
+            Next r
+        End If
+    Next i
+
+    For pSlot = 0 To 9
+        If Not unionArr(pSlot) Is Nothing Then
+            unionArr(pSlot).Interior.Color = palFills(pSlot)
+            unionArr(pSlot).Font.Color = palFonts(pSlot)
+            If BoldText Then unionArr(pSlot).Font.Bold = True
+            Set unionArr(pSlot) = Nothing
+        End If
+    Next pSlot
+
+    Set AutoColorTags = Me
+End Function
+
+' Parses a compact semicolon-delimited DSL string and applies styling dynamically in 1 call.
+' Example: "theme=CHARCOAL_GOLD; borders=modern; auto=true; tags=Department; autofit=true"
+Public Function ApplyStyleSpec(ByVal SpecString As String) As cTableStyler
+    CheckAttached "ApplyStyleSpec"
+    Dim cleanSpec As String
+    cleanSpec = Trim$(SpecString)
+    If Len(cleanSpec) = 0 Then
+        Set ApplyStyleSpec = Me
+        Exit Function
+    End If
+
+    Dim parts As Variant, p As Variant, eqPos As Long
+    Dim k As String, v As String, themeUsed As String
+    themeUsed = "NAVY"
+    parts = Split(cleanSpec, ";")
+
+    For Each p In parts
+        eqPos = InStr(1, CStr(p), "=", vbBinaryCompare)
+        If eqPos > 0 Then
+            k = LCase$(Trim$(Left$(CStr(p), eqPos - 1)))
+            v = Trim$(Mid$(CStr(p), eqPos + 1))
+            Select Case k
+                Case "theme"
+                    themeUsed = v
+                    Me.ApplyFullTheme themeUsed, True, True, True
+                Case "auto", "autostyle", "autoformat"
+                    If ParseStyleBool(v, True) Then Me.AutoStyle themeUsed, "", True, False, False
+                Case "borders"
+                    Select Case LCase$(v)
+                        Case "modern": Me.ApplyModernBorders
+                        Case "thin": Me.ApplyBorders
+                        Case "outer": Me.ApplyOuterBorder
+                        Case "none", "clear": Me.ClearBorders
+                    End Select
+                Case "zebra"
+                    If LCase$(v) = "true" Then
+                        Me.ApplyZebraStripes
+                    ElseIf LCase$(v) <> "false" Then
+                        Dim zClr As Long
+                        zClr = ParseStyleColor(v, -1)
+                        If zClr >= 0 Then Me.ApplyZebraStripes zClr
+                    End If
+                Case "font"
+                    If Len(v) > 0 Then Me.SetFont v
+                Case "money", "currency"
+                    If Len(v) > 0 Then Me.FormatAsCurrency v
+                Case "pct", "percent"
+                    If Len(v) > 0 Then Me.FormatAsPercent v
+                Case "date"
+                    If Len(v) > 0 Then Me.FormatAsDate v
+                Case "tags", "autotags"
+                    If Len(v) > 0 Then Me.AutoColorTags v
+                Case "databars"
+                    If Len(v) > 0 Then Me.ApplyDataBars v
+                Case "colorscale"
+                    If Len(v) > 0 Then Me.ApplyColorScale v
+                Case "total"
+                    If ParseStyleBool(v, True) Then Me.HighlightTotalRow TopBorder:=True, DoubleBottomBorder:=True
+                Case "diff"
+                    If ParseStyleBool(v, True) Then Me.ApplyDiffStyling
+                Case "slicers", "slicer"
+                    If Len(v) > 0 Then Me.AddSlicers Split(v, ",")
+                Case "headerheight"
+                    If IsNumeric(v) Then Me.SetHeaderRowHeight CDbl(v)
+                Case "rowheight"
+                    If IsNumeric(v) Then Me.SetDataRowHeight CDbl(v)
+                Case "autofit"
+                    If ParseStyleBool(v, True) Then Me.AutoFitWithLimits 10, 42
+                Case "freeze"
+                    If ParseStyleBool(v, False) Then
+                        Me.FreezeHeader
+                    ElseIf IsNumeric(v) Then
+                        Me.FreezeHeader CLng(v)
+                    End If
+            End Select
+        End If
+    Next p
+
+    Set ApplyStyleSpec = Me
+End Function
+
+Private Function MatchesAnyPattern(ByVal UpperText As String, ByVal Patterns As Variant) As Boolean
+    Dim pat As Variant
+    For Each pat In Patterns
+        If UpperText Like CStr(pat) Then
+            MatchesAnyPattern = True
+            Exit Function
+        End If
+    Next pat
+End Function
+
+Private Sub HighlightStatusKeywords(ByVal ColIdx As Long)
+    Dim posVals As Variant, warnVals As Variant, negVals As Variant
+    posVals = Array("Done", "Pass", "Passed", "OK", "On Track", "Approved", "Active", "Complete", "Completed", "Under Budget")
+    warnVals = Array("Pending", "Monitoring", "In Progress", "Warning", "Review", "Hold")
+    negVals = Array("Fail", "Failed", "Over Budget", "Blocked", "Error", "Critical", "Delayed", "Rejected", "Cancelled", "Cancel")
+
+    Dim val As Variant
+    For Each val In posVals
+        Me.HighlightValues ColIdx, CStr(val), RGB(220, 252, 231), RGB(22, 101, 52)
+    Next val
+    For Each val In warnVals
+        Me.HighlightValues ColIdx, CStr(val), RGB(254, 243, 199), RGB(146, 64, 14)
+    Next val
+    For Each val In negVals
+        Me.HighlightValues ColIdx, CStr(val), RGB(254, 226, 226), RGB(153, 27, 27)
+    Next val
 End Sub
 
 Private Sub CheckAttached(ByVal MethodName As String)
