@@ -197,6 +197,8 @@ Set dfSkills = df.Explode("skills", ",")
 | :--- | :--- | :--- |
 | `Attach(TopLeftCell, DataFrame, [HasHeaders])` | `Range, cDataFrame` | ผูก Styler เข้ากับตาราง DataFrame บนแผ่นงาน |
 | `AttachRange(SourceRange, [HasHeaders])` | `Range` | ผูก Styler เข้ากับ Range ใดๆ บนชีตโดยตรง (ไม่ต้องมี DataFrame) |
+| `AttachListObject(TableObj)` | `ListObject` | ผูก Styler เข้ากับ Excel `ListObject` โดยตรง |
+| `AttachTable(TableName, [SheetOrWorkbook])` | `TableName / Sheet!Table` | ผูก Styler จากชื่อ Excel Table ตรงๆ (ค้นหาให้ทั้ง Workbook หรือระบุ `"Sheet!TableName"`) |
 | `ApplyTheme([ThemeName="NAVY"])` | `"NAVY"`, `"SLATE"`, `"EMERALD"`, `"MIDNIGHT"`, `"NORDIC_TEAL"`, `"CHARCOAL_GOLD"`, `"CRIMSON"`, `"INDIGO"`, `"MINIMAL"` | เปลี่ยนชุดสีตารางและฟอนต์มาตรฐาน |
 | `RegisterTheme(ThemeName, HeaderBgColor, [HeaderFontColor], [ZebraColor], [BorderColor], [AccentColor])` | `Name, RGB...` | ลงทะเบียนชุดสีองค์กรแบบกำหนดเอง (Custom Corporate Theme) บันทึกลงในพจนานุกรมธีม |
 | `GetThemeColors(ThemeName, ByRef HeaderBg, ByRef HeaderFont, ByRef ZebraBg, ByRef BorderColor, ByRef AccentColor)` | `Name, ByRef Long...` | ดึงรหัสสี 5 องค์ประกอบของธีม (ทั้งแบบ Built-in และ Custom Registered) |
@@ -226,6 +228,9 @@ Set dfSkills = df.Explode("skills", ",")
 | `AutoColorTags(ColumnKeyOrPattern, [BoldText=True])` | `ColKey, BoldText` | สุ่ม/แมปสี Badge พาสเทล 10 เฉดแบบ Notion/Airtable แยกตามค่าที่ไม่ซ้ำกันในคอลัมน์หมวดหมู่ |
 | `ApplyStyleSpec(SpecString)` | `SpecString (DSL)` | รับคำสั่งสไตล์แบบ 1-Line DSL คั่นด้วย `;` เช่น `"theme=CHARCOAL_GOLD; auto=true; tags=Department; autofit=true"` |
 | `ApplyStyleFromTable(StyleTableOrDf, [TargetScope], [Params], [BatchUpdate=True])` | `TableName/Df, Scope, Params` | อ่าน Rule จากตาราง Config ข้ามชีต (`"Sheet!TableName"` หรือชื่อตาราง) รองรับ `Priority` sort, `Scope` wildcard/list (`"Sales*, Ops*"`), แทนค่าตัวแปร `{{param}}` และ `BeginUpdate/EndUpdate` batching อัตโนมัติ |
+| `ApplyBatchStylesFromTable(ConfigTableOrDf, [SheetOrWorkbook], [Params])` | `ConfigTable, Workbook, Params` | สแกนทุก Excel Table ใน Workbook แล้วตกแต่งตารางที่ชื่อตรงกับคอลัมน์ `TargetTable` (รองรับ Wildcard `"tbl_Dept_*"`) รวดเดียว |
+| `CopyStyleFromTable(TemplateTableOrRange, [CopyColumnWidths=True], [CopyNumberFormats=True], [CopyBorders=True])` | `TableName/LO/Range` | Format Painter ตามชื่อตาราง: ก๊อปปี้สีหัวตาราง, ฟอนต์, Zebra, เส้นขอบ, ความกว้าง และ NumberFormat รายคอลัมน์จากตารางต้นแบบ |
+| `ConfigureListObjectStyle([TableStyleName], [ShowRowStripes], [ShowColumnStripes], [ShowFirstColumn], [ShowLastColumn], [ShowAutoFilter], [ShowTotals])` | `TableStyle, Booleans` | คุม Native Style ของ Excel `ListObject` (สลับ `TableStyleMedium*`, เปิด/ปิด RowStripes, First/Last Column, AutoFilter, Totals) |
 | `ClearFormats()` | - | ล้างการจัดฟอร์แมตทั้งหมดออกจากพื้นที่ตาราง |
 
 ```vba

@@ -99,6 +99,7 @@ Public Function RunAllTests() As String
     Test_SlicersPdfPackAndFuzzyMerge
     Test_DynamicZeroConfigStyling
     Test_AdvancedTableStyleParamsAndPerf
+    Test_TableNameStyleSuite
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5228,4 +5229,104 @@ TestFail:
     ThisWorkbook.Worksheets("AdvDataSheet").Delete
     On Error GoTo 0
     RecordFailure "Test_AdvancedTableStyleParamsAndPerf", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 57: TableName Style Suite (AttachTable, CopyStyleFromTable, Batch, LO)
+' ------------------------------------------------------------------------------
+Private Sub Test_TableNameStyleSuite()
+    On Error GoTo TestFail
+    LogPrint "[TEST 57] TableName Style Suite (AttachTable, CopyStyle, Batch, LO)..."
+
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("TblStyleS1").Delete
+    ThisWorkbook.Worksheets("TblStyleS2").Delete
+    On Error GoTo TestFail
+
+    Dim ws1 As Object, ws2 As Object
+    Set ws1 = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws1.Name = "TblStyleS1"
+    Set ws2 = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws2.Name = "TblStyleS2"
+
+    ' Create template table on ws1
+    Dim dfTpl As New cDataFrame
+    dfTpl.AddColumn "Item": dfTpl.AddColumn "Amount"
+    dfTpl.AddRow "A", 1000#
+    dfTpl.AddRow "B", 2000#
+    dfTpl.ToListObject ws1.Range("B2"), "tbl_TemplateMaster"
+
+    Dim styTpl As New cTableStyler
+    styTpl.AttachTable "tbl_TemplateMaster", ThisWorkbook
+    styTpl.ApplyFullTheme "CHARCOAL_GOLD", True, True, True
+    styTpl.FormatColumn "Amount", "#,##0.00"
+    styTpl.SetColumnWidth "Amount", 18
+
+    ' 57.1 & 57.2: AttachTable + CopyStyleFromTable on ws2
+    LogPrint "  [57.1-57.2] AttachTable & CopyStyleFromTable..."
+    Dim dfTgt As New cDataFrame
+    dfTgt.AddColumn "Item": dfTgt.AddColumn "Amount"
+    dfTgt.AddRow "X", 5000#
+    dfTgt.AddRow "Y", 7000#
+    dfTgt.ToListObject ws2.Range("B2"), "tbl_TargetCopy"
+
+    Dim styTgt As New cTableStyler
+    styTgt.AttachTable("TblStyleS2!tbl_TargetCopy", ThisWorkbook).CopyStyleFromTable "tbl_TemplateMaster"
+
+    AssertEqual CLng(ws2.Range("B2").Interior.Color), RGB(44, 62, 80), "CopyStyleFromTable copied CHARCOAL_GOLD header color"
+    AssertEqual ws2.Range("C3").NumberFormat, "#,##0.00", "CopyStyleFromTable copied Amount NumberFormat"
+    AssertEqual CLng(ws2.Columns("C").ColumnWidth), 18&, "CopyStyleFromTable copied Amount ColumnWidth"
+
+    ' 57.3: ConfigureListObjectStyle
+    LogPrint "  [57.3] ConfigureListObjectStyle..."
+    styTgt.ConfigureListObjectStyle TableStyleName:="TableStyleMedium9", ShowFirstColumn:=True, ShowAutoFilter:=False, ShowTotals:=True
+    Dim loTgt As Object
+    Set loTgt = ws2.ListObjects("tbl_TargetCopy")
+    AssertTrue loTgt.ShowTableStyleFirstColumn, "ConfigureListObjectStyle set ShowTableStyleFirstColumn=True"
+    AssertTrue Not loTgt.ShowAutoFilter, "ConfigureListObjectStyle set ShowAutoFilter=False"
+    AssertTrue loTgt.ShowTotals, "ConfigureListObjectStyle set ShowTotals=True"
+
+    ' 57.4: ApplyBatchStylesFromTable across workbook
+    LogPrint "  [57.4] ApplyBatchStylesFromTable..."
+    Dim dfB1 As New cDataFrame
+    dfB1.AddColumn "Staff": dfB1.AddColumn "Pay"
+    dfB1.AddRow "Ann", 40000#
+    dfB1.ToListObject ws1.Range("F2"), "tbl_Dept_Eng"
+
+    Dim dfB2 As New cDataFrame
+    dfB2.AddColumn "Staff": dfB2.AddColumn "Pay"
+    dfB2.AddRow "Ben", 35000#
+    dfB2.ToListObject ws2.Range("F2"), "tbl_Dept_Sales"
+
+    Dim dfBatchCfg As New cDataFrame
+    dfBatchCfg.AddColumn "TargetTable": dfBatchCfg.AddColumn "RuleType": dfBatchCfg.AddColumn "Target": dfBatchCfg.AddColumn "Param1"
+    dfBatchCfg.AddRow "tbl_Dept_*", "THEME", "EMERALD", ""
+    dfBatchCfg.AddRow "tbl_Dept_*", "FORMAT_CURRENCY", "Pay", "฿"
+    dfBatchCfg.ToListObject ws1.Range("J2"), "tbl_BatchStyleCfg"
+
+    Dim styBatch As New cTableStyler
+    Dim styledCnt As Long
+    styledCnt = styBatch.ApplyBatchStylesFromTable("tbl_BatchStyleCfg", ThisWorkbook)
+    AssertEqual styledCnt, 2&, "ApplyBatchStylesFromTable styled 2 matching tbl_Dept_* tables across sheets"
+    AssertEqual CLng(ws1.Range("F2").Interior.Color), RGB(39, 110, 80), "Batch styled tbl_Dept_Eng with EMERALD"
+    AssertTrue InStr(1, CStr(ws2.Range("G3").NumberFormat), "฿", vbBinaryCompare) > 0, "Batch styled tbl_Dept_Sales Pay with ฿"
+
+    On Error Resume Next
+    ws1.Delete
+    ws2.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("TblStyleS1").Delete
+    ThisWorkbook.Worksheets("TblStyleS2").Delete
+    On Error GoTo 0
+    RecordFailure "Test_TableNameStyleSuite", failErr
 End Sub

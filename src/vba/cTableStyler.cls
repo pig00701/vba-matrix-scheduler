@@ -290,7 +290,17 @@ Public Function AttachListObject(ByVal TableObj As Object) As cTableStyler
     hasHdrs = TableObj.ShowHeaders
     On Error GoTo 0
     AttachRange TableObj.Range, HasHeaders:=hasHdrs
+    Set mListObject = TableObj
     Set AttachListObject = Me
+End Function
+
+' Binds styler directly by Excel Table Name (supports "TableName" across workbook or "Sheet!TableName").
+Public Function AttachTable(ByVal TableName As String, _
+                            Optional ByVal SheetOrWorkbook As Object = Nothing) As cTableStyler
+    Dim lo As Object
+    Set lo = FindListObjectByName(TableName, SheetOrWorkbook)
+    AttachListObject lo
+    Set AttachTable = Me
 End Function
 
 ' ------------------------------------------------------------------------------
@@ -2083,6 +2093,14 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 Dim specTxt As String
                 specTxt = IIf(Len(paramVal) > 0, paramVal, targetVal)
                 If Len(specTxt) > 0 Then Me.ApplyStyleSpec specTxt
+            Case "LISTOBJECTSTYLE", "TABLESTYLE"
+                Me.ConfigureListObjectStyle targetVal, _
+                    ParseInlineOptionBool(paramVal, "rowstripes"), _
+                    ParseInlineOptionBool(paramVal, "colstripes"), _
+                    ParseInlineOptionBool(paramVal, "firstcol"), _
+                    ParseInlineOptionBool(paramVal, "lastcol"), _
+                    ParseInlineOptionBool(paramVal, "autofilter"), _
+                    ParseInlineOptionBool(paramVal, "totals")
         End Select
 NextStyleRow:
     Next r
@@ -3317,6 +3335,361 @@ Private Function ScopeMatchesTarget(ByVal RowScopeRaw As String, ByVal TargetSco
         End If
     Next tok
     ScopeMatchesTarget = False
+End Function
+
+' ==============================================================================
+' TableName Format Painter, Batch Workbook Styling & ListObject Style Controls
+' ==============================================================================
+
+' Copies visual styling (header fill/font/alignment, zebra, column widths, number formats, borders)
+' from a template TableName, ListObject, or Range onto the attached table.
+Public Function CopyStyleFromTable(ByVal TemplateTableOrRange As Variant, _
+                                   Optional ByVal CopyColumnWidths As Boolean = True, _
+                                   Optional ByVal CopyNumberFormats As Boolean = True, _
+                                   Optional ByVal CopyBorders As Boolean = True) As cTableStyler
+    CheckAttached "CopyStyleFromTable"
+    If mTableRange Is Nothing Or mColumnCount = 0 Then
+        Set CopyStyleFromTable = Me
+        Exit Function
+    End If
+
+    Dim srcRange As Object, srcHasHdr As Boolean
+    srcHasHdr = True
+    If VarType(TemplateTableOrRange) = vbString Then
+        Dim srcLo As Object
+        Set srcLo = FindListObjectByName(CStr(TemplateTableOrRange))
+        Set srcRange = srcLo.Range
+        On Error Resume Next
+        srcHasHdr = srcLo.ShowHeaders
+        On Error GoTo 0
+    ElseIf IsObject(TemplateTableOrRange) Then
+        If TemplateTableOrRange Is Nothing Then
+            Err.Raise 91, "cTableStyler.CopyStyleFromTable", "TemplateTableOrRange cannot be Nothing."
+        End If
+        On Error Resume Next
+        Dim testLo As Object
+        Set testLo = TemplateTableOrRange.ListColumns
+        On Error GoTo 0
+        If Not testLo Is Nothing Then
+            Set srcRange = TemplateTableOrRange.Range
+            On Error Resume Next
+            srcHasHdr = TemplateTableOrRange.ShowHeaders
+            On Error GoTo 0
+        Else
+            Set srcRange = TemplateTableOrRange
+        End If
+    Else
+        Err.Raise 5, "cTableStyler.CopyStyleFromTable", "TemplateTableOrRange must be a TableName string, ListObject, or Range."
+    End If
+
+    Dim srcCols As Long, srcRows As Long
+    srcCols = srcRange.Columns.Count
+    srcRows = srcRange.Rows.Count
+    If srcCols = 0 Or srcRows = 0 Then
+        Set CopyStyleFromTable = Me
+        Exit Function
+    End If
+
+    Dim didBegin As Boolean
+    If Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+
+    On Error GoTo ErrCopyStyle
+    ' 1. Copy Header visual style
+    If srcHasHdr And Not mHeaderRange Is Nothing Then
+        With srcRange.Rows(1).Cells(1, 1)
+            mHeaderRange.Interior.Color = .Interior.Color
+            mHeaderRange.Font.Name = .Font.Name
+            mHeaderRange.Font.Size = .Font.Size
+            mHeaderRange.Font.Color = .Font.Color
+            mHeaderRange.Font.Bold = .Font.Bold
+            mHeaderRange.HorizontalAlignment = .HorizontalAlignment
+            mHeaderRange.RowHeight = srcRange.Rows(1).RowHeight
+        End With
+    End If
+
+    ' 2. Copy Body font, height, and zebra stripe if template has >= 2 data rows
+    Dim srcDataStart As Long
+    srcDataStart = IIf(srcHasHdr, 2, 1)
+    If srcRows >= srcDataStart And Not mDataBodyRange Is Nothing Then
+        With srcRange.Rows(srcDataStart).Cells(1, 1)
+            mDataBodyRange.Font.Name = .Font.Name
+            mDataBodyRange.Font.Size = .Font.Size
+            mDataBodyRange.RowHeight = srcRange.Rows(srcDataStart).RowHeight
+        End With
+        If srcRows >= srcDataStart + 1 Then
+            Dim c1 As Long, c2 As Long
+            c1 = CLng(srcRange.Rows(srcDataStart).Cells(1, 1).Interior.Color)
+            c2 = CLng(srcRange.Rows(srcDataStart + 1).Cells(1, 1).Interior.Color)
+            If c1 <> c2 Then Me.ApplyZebraStripes c2
+        End If
+    End If
+
+    ' 3. Map template header names -> template column index for smart name-based matching
+    Dim srcHdrMap As Object
+    Set srcHdrMap = CreateObject("Scripting.Dictionary")
+    srcHdrMap.CompareMode = vbTextCompare
+    Dim sc As Long, hTxt As String
+    If srcHasHdr Then
+        For sc = 1 To srcCols
+            hTxt = Trim$(CStr(srcRange.Cells(1, sc).Value2))
+            If Len(hTxt) > 0 And Not srcHdrMap.Exists(hTxt) Then srcHdrMap.Add hTxt, sc
+        Next sc
+    End If
+
+    ' 4. Copy ColumnWidths & NumberFormats per matching column (header name first, positional fallback)
+    Dim tc As Long, matchCol As Long, tgtHdr As String
+    For tc = 1 To mColumnCount
+        matchCol = 0
+        If mHasHeaders And Not mHeaderRange Is Nothing Then
+            tgtHdr = Trim$(CStr(mHeaderRange.Cells(1, tc).Value2))
+            If srcHdrMap.Exists(tgtHdr) Then matchCol = CLng(srcHdrMap.Item(tgtHdr))
+        End If
+        If matchCol = 0 And tc <= srcCols Then matchCol = tc
+
+        If matchCol > 0 Then
+            If CopyColumnWidths Then
+                mTableRange.Columns(tc).ColumnWidth = srcRange.Columns(matchCol).ColumnWidth
+            End If
+            If CopyNumberFormats And Not mDataBodyRange Is Nothing And srcRows >= srcDataStart Then
+                mDataBodyRange.Columns(tc).NumberFormat = srcRange.Cells(srcDataStart, matchCol).NumberFormat
+                mDataBodyRange.Columns(tc).HorizontalAlignment = srcRange.Cells(srcDataStart, matchCol).HorizontalAlignment
+            End If
+        End If
+    Next tc
+
+    ' 5. Copy Borders
+    If CopyBorders Then
+        Dim bEdge As Variant
+        On Error Resume Next
+        For Each bEdge In Array(7, 8, 9, 10)
+            With srcRange.Borders(CLng(bEdge))
+                If .LineStyle <> -4142 Then
+                    mTableRange.Borders(CLng(bEdge)).LineStyle = .LineStyle
+                    mTableRange.Borders(CLng(bEdge)).Weight = .Weight
+                    mTableRange.Borders(CLng(bEdge)).Color = .Color
+                Else
+                    mTableRange.Borders(CLng(bEdge)).LineStyle = -4142
+                End If
+            End With
+        Next bEdge
+        If srcHasHdr And Not mHeaderRange Is Nothing Then
+            With srcRange.Rows(1).Borders(9)
+                If .LineStyle <> -4142 Then
+                    mHeaderRange.Borders(9).LineStyle = .LineStyle
+                    mHeaderRange.Borders(9).Weight = .Weight
+                    mHeaderRange.Borders(9).Color = .Color
+                End If
+            End With
+        End If
+        If srcRows >= srcDataStart + 1 And Not mDataBodyRange Is Nothing And mRowCount > 1 Then
+            With srcRange.Rows(srcDataStart & ":" & srcRows).Borders(12)
+                If .LineStyle <> -4142 Then
+                    mDataBodyRange.Borders(12).LineStyle = .LineStyle
+                    mDataBodyRange.Borders(12).Weight = .Weight
+                    mDataBodyRange.Borders(12).Color = .Color
+                End If
+            End With
+        End If
+        On Error GoTo ErrCopyStyle
+    End If
+
+    If didBegin Then Me.EndUpdate
+    Set CopyStyleFromTable = Me
+    Exit Function
+
+ErrCopyStyle:
+    Dim eN As Long, eS As String, eD As String
+    eN = Err.Number: eS = Err.Source: eD = Err.Description
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    Err.Raise eN, eS, eD
+End Function
+
+' Configures native Excel ListObject table style properties (auto-converts Range to Table if needed).
+Public Function ConfigureListObjectStyle(Optional ByVal TableStyleName As String = "", _
+                                         Optional ByVal ShowRowStripes As Variant = Empty, _
+                                         Optional ByVal ShowColumnStripes As Variant = Empty, _
+                                         Optional ByVal ShowFirstColumn As Variant = Empty, _
+                                         Optional ByVal ShowLastColumn As Variant = Empty, _
+                                         Optional ByVal ShowAutoFilter As Variant = Empty, _
+                                         Optional ByVal ShowTotals As Variant = Empty) As cTableStyler
+    CheckAttached "ConfigureListObjectStyle"
+    If mListObject Is Nothing Then
+        ConvertToTable
+    End If
+
+    On Error Resume Next
+    If Len(Trim$(TableStyleName)) > 0 Then mListObject.TableStyle = Trim$(TableStyleName)
+    If Not IsEmpty(ShowRowStripes) Then mListObject.ShowTableStyleRowStripes = CBool(ShowRowStripes)
+    If Not IsEmpty(ShowColumnStripes) Then mListObject.ShowTableStyleColumnStripes = CBool(ShowColumnStripes)
+    If Not IsEmpty(ShowFirstColumn) Then mListObject.ShowTableStyleFirstColumn = CBool(ShowFirstColumn)
+    If Not IsEmpty(ShowLastColumn) Then mListObject.ShowTableStyleLastColumn = CBool(ShowLastColumn)
+    If Not IsEmpty(ShowAutoFilter) Then mListObject.ShowAutoFilter = CBool(ShowAutoFilter)
+    If Not IsEmpty(ShowTotals) Then mListObject.ShowTotals = CBool(ShowTotals)
+    On Error GoTo 0
+
+    Set ConfigureListObjectStyle = Me
+End Function
+
+' Scans all Excel Tables (ListObjects) in the Workbook and applies matching rules from ConfigTableOrDf
+' based on TargetTable/Scope wildcard patterns. Returns the number of styled tables.
+Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
+                                          Optional ByVal SheetOrWorkbook As Object = Nothing, _
+                                          Optional ByVal Params As Variant = Empty) As Long
+    Dim targetWb As Object
+    If Not SheetOrWorkbook Is Nothing Then
+        On Error Resume Next
+        Dim wsTest As Object
+        Set wsTest = SheetOrWorkbook.Worksheets
+        On Error GoTo 0
+        If Not wsTest Is Nothing Then
+            Set targetWb = SheetOrWorkbook
+        Else
+            Set targetWb = SheetOrWorkbook.Parent
+        End If
+    ElseIf Not mWorksheet Is Nothing Then
+        Set targetWb = mWorksheet.Parent
+    Else
+        Set targetWb = Application.ActiveWorkbook
+    End If
+
+    Dim prevWs As Object
+    Set prevWs = mWorksheet
+    If mWorksheet Is Nothing Then Set mWorksheet = targetWb.Worksheets(1)
+    Dim cfgDf As cDataFrame
+    Set cfgDf = ResolveStyleConfigDf(ConfigTableOrDf)
+    Set mWorksheet = prevWs
+
+    If cfgDf.RowCount = 0 Then
+        ApplyBatchStylesFromTable = 0
+        Exit Function
+    End If
+
+    Dim scopeCol As String, enabledCol As String
+    scopeCol = FindStyleColName(cfgDf, Array("TargetTable", "TableName", "Scope", "Section", "TableScope"))
+    enabledCol = FindStyleColName(cfgDf, Array("Enabled", "Active", "IsEnabled"))
+
+    Dim cfgTableName As String
+    If VarType(ConfigTableOrDf) = vbString Then
+        cfgTableName = Trim$(CStr(ConfigTableOrDf))
+        If InStr(1, cfgTableName, "!", vbBinaryCompare) > 0 Then
+            cfgTableName = Trim$(Mid$(cfgTableName, InStr(1, cfgTableName, "!", vbBinaryCompare) + 1))
+        End If
+    End If
+
+    Dim styledCount As Long
+    styledCount = 0
+    Dim ws As Object, lo As Object, r As Long, rowPat As String, isMatch As Boolean
+    For Each ws In targetWb.Worksheets
+        For Each lo In ws.ListObjects
+            If Len(cfgTableName) > 0 And StrComp(lo.Name, cfgTableName, vbTextCompare) = 0 Then
+                GoTo NextBatchLo
+            End If
+
+            isMatch = False
+            If Len(scopeCol) = 0 Then
+                isMatch = True
+            Else
+                For r = 1 To cfgDf.RowCount
+                    If Len(enabledCol) > 0 Then
+                        If Not ParseStyleBool(cfgDf.Item(r, enabledCol), True) Then GoTo NextCfgCheck
+                    End If
+                    rowPat = CStr(cfgDf.Item(r, scopeCol))
+                    If ScopeMatchesTarget(rowPat, lo.Name) Then
+                        isMatch = True
+                        Exit For
+                    End If
+NextCfgCheck:
+                Next r
+            End If
+
+            If isMatch Then
+                Dim st As New cTableStyler
+                st.AttachListObject lo
+                st.ApplyStyleFromTable cfgDf, TargetScope:=lo.Name, Params:=Params, BatchUpdate:=True
+                styledCount = styledCount + 1
+            End If
+NextBatchLo:
+        Next lo
+    Next ws
+
+    ApplyBatchStylesFromTable = styledCount
+End Function
+
+Private Function FindListObjectByName(ByVal TableName As String, _
+                                      Optional ByVal SheetOrWorkbook As Object = Nothing) As Object
+    Dim strName As String
+    strName = Trim$(TableName)
+    If Len(strName) = 0 Then
+        Err.Raise 5, "cTableStyler.FindListObjectByName", "TableName cannot be blank."
+    End If
+
+    Dim targetObj As Object
+    If Not SheetOrWorkbook Is Nothing Then
+        Set targetObj = SheetOrWorkbook
+    ElseIf Not mWorksheet Is Nothing Then
+        Set targetObj = mWorksheet.Parent
+    Else
+        Set targetObj = Application.ActiveWorkbook
+    End If
+
+    Dim bangPos As Long
+    bangPos = InStr(1, strName, "!", vbBinaryCompare)
+    Dim foundLo As Object
+    Set foundLo = Nothing
+
+    If bangPos > 1 Then
+        Dim sheetToken As String, tblToken As String
+        sheetToken = Trim$(Left$(strName, bangPos - 1))
+        If Left$(sheetToken, 1) = "'" And Right$(sheetToken, 1) = "'" And Len(sheetToken) >= 2 Then
+            sheetToken = Mid$(sheetToken, 2, Len(sheetToken) - 2)
+        End If
+        tblToken = Trim$(Mid$(strName, bangPos + 1))
+        On Error Resume Next
+        Set foundLo = targetObj.Worksheets(sheetToken).ListObjects(tblToken)
+        On Error GoTo 0
+    Else
+        On Error Resume Next
+        Set foundLo = targetObj.ListObjects(strName)
+        If foundLo Is Nothing Then
+            Err.Clear
+            Dim ws As Object
+            For Each ws In targetObj.Worksheets
+                Set foundLo = ws.ListObjects(strName)
+                If Not foundLo Is Nothing Then Exit For
+            Next ws
+        End If
+        On Error GoTo 0
+    End If
+
+    If foundLo Is Nothing Then
+        Err.Raise 9, "cTableStyler.FindListObjectByName", "Excel Table '" & strName & "' not found."
+    End If
+    Set FindListObjectByName = foundLo
+End Function
+
+Private Function ParseInlineOptionBool(ByVal SpecText As String, ByVal KeyName As String) As Variant
+    If Len(Trim$(SpecText)) = 0 Then
+        ParseInlineOptionBool = Empty
+        Exit Function
+    End If
+    Dim parts As Variant, p As Variant, eqPos As Long, k As String, v As String
+    parts = Split(SpecText, ";")
+    For Each p In parts
+        eqPos = InStr(1, CStr(p), "=", vbBinaryCompare)
+        If eqPos > 1 Then
+            k = LCase$(Trim$(Left$(CStr(p), eqPos - 1)))
+            If k = LCase$(KeyName) Then
+                v = Trim$(Mid$(CStr(p), eqPos + 1))
+                ParseInlineOptionBool = ParseStyleBool(v, True)
+                Exit Function
+            End If
+        End If
+    Next p
+    ParseInlineOptionBool = Empty
 End Function
 
 Private Sub CheckAttached(ByVal MethodName As String)

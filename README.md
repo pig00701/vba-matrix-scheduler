@@ -1057,6 +1057,21 @@ sty.ApplyStyleFromTable "tbl_CrossSheetStyles", _
                         BatchUpdate:=True
 ```
 
+### Example 31: TableName-Driven Styling (`AttachTable`, `CopyStyleFromTable`, `ConfigureListObjectStyle` & `ApplyBatchStylesFromTable`)
+
+```vb
+' --- 1. Bind by TableName & Copy Style from Template Table (Format Painter) ---
+Dim sty As New cTableStyler
+sty.AttachTable("Sheet2!tbl_TargetCopy").CopyStyleFromTable "tbl_TemplateMaster"
+
+' --- 2. Configure Native Excel ListObject Properties ---
+sty.ConfigureListObjectStyle TableStyleName:="TableStyleMedium9", ShowFirstColumn:=True, ShowAutoFilter:=False, ShowTotals:=True
+
+' --- 3. Batch Style All Matching Tables Across Entire Workbook ---
+Dim styledCount As Long
+styledCount = sty.ApplyBatchStylesFromTable("tbl_BatchStyleCfg", ThisWorkbook)
+```
+
 ---
 
 ## 6. End-to-End Demo Use-Cases (`mDemoWorkflow.bas`)
