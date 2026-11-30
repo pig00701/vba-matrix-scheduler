@@ -100,6 +100,7 @@ Public Function RunAllTests() As String
     Test_DynamicZeroConfigStyling
     Test_AdvancedTableStyleParamsAndPerf
     Test_TableNameStyleSuite
+    Test_EdgeCaseHardening
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5329,4 +5330,106 @@ TestFail:
     ThisWorkbook.Worksheets("TblStyleS2").Delete
     On Error GoTo 0
     RecordFailure "Test_TableNameStyleSuite", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 58: Edge-Case Hardening (Slicers spaces, #N/A, Null, Protected Sheet)
+' ------------------------------------------------------------------------------
+Private Sub Test_EdgeCaseHardening()
+    On Error GoTo TestFail
+    LogPrint "[TEST 58] Edge-Case Hardening (Slicers spaces, #N/A, Null, Protected)..."
+
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("EdgeData").Delete
+    ThisWorkbook.Worksheets("EdgeProt").Delete
+    On Error GoTo TestFail
+
+    Dim wsD As Object, wsP As Object
+    Set wsD = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsD.Name = "EdgeData"
+    Set wsP = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsP.Name = "EdgeProt"
+
+    ' 58.1: Slicers with spaces after comma ("Dept, Region")
+    wsD.Range("B2:D2").Value = Array("Dept", "Region", "Sales")
+    wsD.Range("B3:D3").Value = Array("Eng", "North", 100#)
+    wsD.Range("B4:D4").Value = Array("Ops", "South", 200#)
+    Dim sty As New cTableStyler
+    sty.AttachRange wsD.Range("B2:D4"), HasHeaders:=True
+    sty.ApplyStyleSpec "slicers=Dept, Region"
+    AssertTrue wsD.Shapes.Count >= 2, "ApplyStyleSpec slicers=Dept, Region handled space after comma"
+
+    ' 58.2: CVErr (#N/A) in AutoStyle, AutoColorTags, and cDataFrame.Diff
+    wsD.Range("F2:H4").Value = Array("ID", "Tag", "Status")
+    wsD.Range("F3:H3").Value = Array("1", "Alpha", "OK")
+    wsD.Range("F4").Value = CVErr(2042) ' #N/A
+    wsD.Range("G4").Value = CVErr(2042)
+    wsD.Range("H4").Value = "Pending"
+    Dim styErr As New cTableStyler
+    styErr.AttachRange wsD.Range("F2:H4"), HasHeaders:=True
+    styErr.AutoStyle("NAVY").AutoColorTags("Tag")
+    AssertTrue True, "AutoStyle and AutoColorTags survived #N/A cells without Error 13"
+
+    Dim dfE1 As New cDataFrame, dfE2 As New cDataFrame
+    dfE1.AddColumn "K": dfE1.AddColumn "V"
+    dfE1.AddRow "A", CVErr(2042): dfE1.AddRow CVErr(2042), 10
+    dfE2.AddColumn "K": dfE2.AddColumn "V"
+    dfE2.AddRow "A", CVErr(2042): dfE2.AddRow CVErr(2042), 20
+    Dim dfEDiff As cDataFrame
+    Set dfEDiff = dfE2.Diff(dfE1, "K")
+    AssertEqual dfEDiff.RowCount, 1, "Diff handled #N/A in key and value cells cleanly"
+
+    ' 58.3: Null values in ApplyStyleFromTable
+    Dim dfNullCfg As New cDataFrame
+    dfNullCfg.AddColumn "Scope": dfNullCfg.AddColumn "RuleType": dfNullCfg.AddColumn "Target": dfNullCfg.AddColumn "Param1"
+    dfNullCfg.AddRow Null, "THEME", "SLATE", Null
+    styErr.ApplyStyleFromTable dfNullCfg, TargetScope:="Main"
+    AssertEqual CLng(wsD.Range("F2").Interior.Color), RGB(52, 73, 94), "ApplyStyleFromTable survived Null cells"
+
+    ' 58.4: Protected sheet + ListObject self-skip in ApplyBatchStylesFromTable
+    Dim dfProt As New cDataFrame
+    dfProt.AddColumn "A": dfProt.AddRow 1
+    dfProt.ToListObject wsP.Range("A1"), "tbl_Protected"
+    wsP.Protect "123"
+
+    Dim dfBData As New cDataFrame
+    dfBData.AddColumn "ColA": dfBData.AddRow 99
+    dfBData.ToListObject wsD.Range("J2"), "tbl_EdgeTarget"
+
+    Dim dfBCfg As New cDataFrame
+    dfBCfg.AddColumn "TargetTable": dfBCfg.AddColumn "RuleType": dfBCfg.AddColumn "Target"
+    dfBCfg.AddRow "tbl_EdgeTarget", "THEME", "CRIMSON"
+    dfBCfg.AddRow "ALL", "THEME", "NAVY"
+    Dim loCfg As Object
+    Set loCfg = dfBCfg.ToListObject(wsD.Range("M2"), "tbl_EdgeCfgObj")
+
+    Dim cntStyled As Long
+    cntStyled = styErr.ApplyBatchStylesFromTable(loCfg, ThisWorkbook)
+    AssertTrue cntStyled >= 1, "ApplyBatchStylesFromTable skipped protected sheet and styled target"
+    AssertTrue CLng(wsD.Range("M2").Interior.Color) <> RGB(31, 78, 121), "ApplyBatchStylesFromTable did not style ListObject config itself"
+
+    On Error Resume Next
+    Dim scIdx As Long
+    For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1
+        ThisWorkbook.SlicerCaches(scIdx).Delete
+    Next scIdx
+    wsP.Unprotect "123"
+    wsP.Delete
+    wsD.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("EdgeProt").Unprotect "123"
+    ThisWorkbook.Worksheets("EdgeProt").Delete
+    ThisWorkbook.Worksheets("EdgeData").Delete
+    On Error GoTo 0
+    RecordFailure "Test_EdgeCaseHardening", failErr
 End Sub

@@ -1885,19 +1885,19 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
 
         ' Filter by Scope if specified (supports comma-separated lists and wildcards)
         If Len(scopeCol) > 0 And Len(Trim$(TargetScope)) > 0 Then
-            If Not ScopeMatchesTarget(CStr(cfgDf.Item(r, scopeCol)), TargetScope) Then
+            If Not ScopeMatchesTarget(SafeStr(cfgDf.Item(r, scopeCol)), TargetScope) Then
                 GoTo NextStyleRow
             End If
         End If
 
         Dim ruleType As String
-        ruleType = UCase$(Trim$(CStr(cfgDf.Item(r, ruleCol))))
+        ruleType = UCase$(Trim$(SafeStr(cfgDf.Item(r, ruleCol))))
         If Len(ruleType) = 0 Then GoTo NextStyleRow
 
         Dim targetVal As String, paramVal As String, opVal As String
-        If Len(targetCol) > 0 Then targetVal = Trim$(CStr(cfgDf.Item(r, targetCol))) Else targetVal = ""
-        If Len(valCol) > 0 Then paramVal = Trim$(CStr(cfgDf.Item(r, valCol))) Else paramVal = ""
-        If Len(opCol) > 0 Then opVal = Trim$(CStr(cfgDf.Item(r, opCol))) Else opVal = ""
+        If Len(targetCol) > 0 Then targetVal = Trim$(SafeStr(cfgDf.Item(r, targetCol))) Else targetVal = ""
+        If Len(valCol) > 0 Then paramVal = Trim$(SafeStr(cfgDf.Item(r, valCol))) Else paramVal = ""
+        If Len(opCol) > 0 Then opVal = Trim$(SafeStr(cfgDf.Item(r, opCol))) Else opVal = ""
 
         If Not paramDict Is Nothing Then
             targetVal = SubstituteStyleParams(targetVal, paramDict)
@@ -2494,9 +2494,10 @@ Public Function AddSlicers(ByVal ColumnKeys As Variant, _
     curLeft = startCell.Left
     curTop = startCell.Top
 
-    Dim i As Long, sl As Object
+    Dim i As Long, sl As Object, keyArg As Variant
     For i = LBound(keys) To UBound(keys)
-        Set sl = AddSlicer(keys(i), startCell, SlicerWidth, SlicerHeight, 1, "", SlicerStyle)
+        If VarType(keys(i)) = vbString Then keyArg = Trim$(CStr(keys(i))) Else keyArg = keys(i)
+        Set sl = AddSlicer(keyArg, startCell, SlicerWidth, SlicerHeight, 1, "", SlicerStyle)
         sl.Left = curLeft
         sl.Top = curTop
         If HorizontalLayout Then
@@ -2893,7 +2894,7 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
     Dim r As Long, st As String, chgStr As String
     Dim chgParts As Variant, pIdx As Long, colName As String, targetColIdx As Long
     For r = 1 To mRowCount
-        st = UCase$(Trim$(CStr(bodyVals(r, statusColIdx))))
+        st = UCase$(Trim$(SafeStr(bodyVals(r, statusColIdx))))
         Select Case st
             Case "ADDED"
                 AppendUnionAndFlush appObj, uAdd, cAdd, mDataBodyRange.Rows(r), clrAdd, False
@@ -2902,7 +2903,7 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
             Case "MODIFIED"
                 AppendUnionAndFlush appObj, uModRow, cModRow, mDataBodyRange.Rows(r), clrModRow, False
                 If changedColIdx >= 1 And changedColIdx <= mColumnCount Then
-                    chgStr = Trim$(CStr(bodyVals(r, changedColIdx)))
+                    chgStr = Trim$(SafeStr(bodyVals(r, changedColIdx)))
                     If Len(chgStr) > 0 Then
                         chgParts = Split(chgStr, ",")
                         For pIdx = LBound(chgParts) To UBound(chgParts)
@@ -3042,7 +3043,7 @@ Public Function AutoStyle(Optional ByVal ThemeName As String = "NAVY", _
     ' Auto-detect Total / Summary last row
     If mRowCount >= 2 Then
         Dim lastFirst As String
-        lastFirst = UCase$(Trim$(CStr(bodyVals(mRowCount, 1))))
+        lastFirst = UCase$(Trim$(SafeStr(bodyVals(mRowCount, 1))))
         If Left$(lastFirst, 5) = "TOTAL" Or Left$(lastFirst, 11) = "GRAND TOTAL" Or Left$(lastFirst, 7) = "SUMMARY" Then
             Me.HighlightTotalRow TopBorder:=True, DoubleBottomBorder:=True
         End If
@@ -3107,8 +3108,8 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
         cIdx = colIndices(i)
         If cIdx >= 1 And cIdx <= mColumnCount Then
             For r = 1 To mRowCount
-                If Not IsEmpty(bodyVals(r, cIdx)) And Not IsNull(bodyVals(r, cIdx)) Then
-                    keyStr = Trim$(CStr(bodyVals(r, cIdx)))
+                If Not IsEmpty(bodyVals(r, cIdx)) And Not IsNull(bodyVals(r, cIdx)) And Not IsError(bodyVals(r, cIdx)) Then
+                    keyStr = Trim$(SafeStr(bodyVals(r, cIdx)))
                     If Len(keyStr) > 0 Then
                         If tagMap.Exists(keyStr) Then
                             pSlot = CLng(tagMap.Item(keyStr))
@@ -3578,12 +3579,17 @@ Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
         If InStr(1, cfgTableName, "!", vbBinaryCompare) > 0 Then
             cfgTableName = Trim$(Mid$(cfgTableName, InStr(1, cfgTableName, "!", vbBinaryCompare) + 1))
         End If
+    ElseIf IsObject(ConfigTableOrDf) Then
+        On Error Resume Next
+        If Not ConfigTableOrDf.ListColumns Is Nothing Then cfgTableName = ConfigTableOrDf.Name
+        On Error GoTo 0
     End If
 
     Dim styledCount As Long
     styledCount = 0
     Dim ws As Object, lo As Object, r As Long, rowPat As String, isMatch As Boolean
     For Each ws In targetWb.Worksheets
+        If ws.ProtectContents Then GoTo NextBatchWs
         For Each lo In ws.ListObjects
             If Len(cfgTableName) > 0 And StrComp(lo.Name, cfgTableName, vbTextCompare) = 0 Then
                 GoTo NextBatchLo
@@ -3597,7 +3603,7 @@ Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
                     If Len(enabledCol) > 0 Then
                         If Not ParseStyleBool(cfgDf.Item(r, enabledCol), True) Then GoTo NextCfgCheck
                     End If
-                    rowPat = CStr(cfgDf.Item(r, scopeCol))
+                    rowPat = SafeStr(cfgDf.Item(r, scopeCol))
                     If ScopeMatchesTarget(rowPat, lo.Name) Then
                         isMatch = True
                         Exit For
@@ -3614,6 +3620,7 @@ NextCfgCheck:
             End If
 NextBatchLo:
         Next lo
+NextBatchWs:
     Next ws
 
     ApplyBatchStylesFromTable = styledCount
@@ -3690,6 +3697,14 @@ Private Function ParseInlineOptionBool(ByVal SpecText As String, ByVal KeyName A
         End If
     Next p
     ParseInlineOptionBool = Empty
+End Function
+
+Private Function SafeStr(ByVal V As Variant) As String
+    If IsEmpty(V) Or IsNull(V) Or IsError(V) Then
+        SafeStr = ""
+    Else
+        SafeStr = CStr(V)
+    End If
 End Function
 
 Private Sub CheckAttached(ByVal MethodName As String)

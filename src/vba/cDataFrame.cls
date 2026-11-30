@@ -7716,6 +7716,8 @@ Private Function BuildDiffCompositeKey(ByVal Df As cDataFrame, ByVal RowIdx As L
         v = Df.Item(RowIdx, KeyNames(i))
         If IsEmpty(v) Or IsNull(v) Then
             s = s & ""
+        ElseIf IsError(v) Then
+            s = s & "#ERR"
         Else
             s = s & CStr(v)
         End If
@@ -7725,6 +7727,11 @@ Private Function BuildDiffCompositeKey(ByVal Df As cDataFrame, ByVal RowIdx As L
 End Function
 
 Private Function ValuesEqualForDiff(ByVal V1 As Variant, ByVal V2 As Variant) As Boolean
+    If IsError(V1) Or IsError(V2) Then
+        ValuesEqualForDiff = (IsError(V1) And IsError(V2))
+        Exit Function
+    End If
+
     Dim a As Variant, b As Variant
     If IsEmpty(V1) Or IsNull(V1) Then a = "" Else a = V1
     If IsEmpty(V2) Or IsNull(V2) Then b = "" Else b = V2
@@ -7747,6 +7754,8 @@ End Function
 Private Function FormatDiffValueText(ByVal V As Variant) As String
     If IsEmpty(V) Or IsNull(V) Then
         FormatDiffValueText = "(empty)"
+    ElseIf IsError(V) Then
+        FormatDiffValueText = "(error)"
     ElseIf VarType(V) = vbString And Len(CStr(V)) = 0 Then
         FormatDiffValueText = "(blank)"
     Else
