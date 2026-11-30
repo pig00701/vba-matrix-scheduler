@@ -225,7 +225,7 @@ Set dfSkills = df.Explode("skills", ",")
 | `AutoStyle([ThemeName="NAVY"], [CurrencySymbol=""], [AddDataBarsOnPct=True], [AutoFit=True], [FreezeHdr=False])` | `ThemeName, Options` | จัดสไตล์ตารางอัตโนมัติใน 1 บรรทัด (Zero-Config): อ่านหัวตาราง+ชนิดข้อมูล จัดฟอร์แมตเงิน/เปอร์เซ็นต์/วันที่ ไฮไลต์คำสำคัญในคอลัมน์ Status ใส่ TotalRow และ AutoFit |
 | `AutoColorTags(ColumnKeyOrPattern, [BoldText=True])` | `ColKey, BoldText` | สุ่ม/แมปสี Badge พาสเทล 10 เฉดแบบ Notion/Airtable แยกตามค่าที่ไม่ซ้ำกันในคอลัมน์หมวดหมู่ |
 | `ApplyStyleSpec(SpecString)` | `SpecString (DSL)` | รับคำสั่งสไตล์แบบ 1-Line DSL คั่นด้วย `;` เช่น `"theme=CHARCOAL_GOLD; auto=true; tags=Department; autofit=true"` |
-| `ApplyStyleFromTable(StyleTableOrDf, [TargetScope])` | `TableName/Df, Scope` | อ่าน Rule จากตาราง Config บนชีต (รองรับ `FULLTHEME`, `MODERNBORDERS`, `DIFFSTYLE`, `AUTOSTYLE`, `AUTOTAGS`, `SLICERS`, `STYLESPEC` และกฎเดิมทั้งหมด) |
+| `ApplyStyleFromTable(StyleTableOrDf, [TargetScope], [Params], [BatchUpdate=True])` | `TableName/Df, Scope, Params` | อ่าน Rule จากตาราง Config ข้ามชีต (`"Sheet!TableName"` หรือชื่อตาราง) รองรับ `Priority` sort, `Scope` wildcard/list (`"Sales*, Ops*"`), แทนค่าตัวแปร `{{param}}` และ `BeginUpdate/EndUpdate` batching อัตโนมัติ |
 | `ClearFormats()` | - | ล้างการจัดฟอร์แมตทั้งหมดออกจากพื้นที่ตาราง |
 
 ```vba

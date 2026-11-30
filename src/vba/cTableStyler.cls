@@ -1811,11 +1811,13 @@ Public Function DimColumns(ByVal FromColKey As Variant, _
     Set DimColumns = Me
 End Function
 
-' Applies styling rules read from an Excel Table (ListObject or Table Name), Range, or cDataFrame.
-' Supported columns (case-insensitive): RuleType/Action/Type, Target/Column/ColumnKey,
-' Value/Param/Format, Operator/Op, FillColor/BgColor, FontColor/TextColor, Scope/Section, Enabled.
+' Applies styling rules read from an Excel Table (ListObject or Table Name across any sheet),
+' Range, or cDataFrame. Supports Scope wildcards/lists, Priority sorting, {{param}} substitution,
+' and BeginUpdate/EndUpdate batching for full performance.
 Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
-                                     Optional ByVal TargetScope As String = "") As cTableStyler
+                                     Optional ByVal TargetScope As String = "", _
+                                     Optional ByVal Params As Variant = Empty, _
+                                     Optional ByVal BatchUpdate As Boolean = True) As cTableStyler
     If mTableRange Is Nothing Or mColumnCount = 0 Then
         Set ApplyStyleFromTable = Me
         Exit Function
@@ -1830,6 +1832,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
 
     Dim ruleCol As String, targetCol As String, valCol As String
     Dim opCol As String, fillCol As String, fontCol As String, enabledCol As String, scopeCol As String
+    Dim prioCol As String, boldCol As String
     ruleCol = FindStyleColName(cfgDf, Array("RuleType", "Action", "Type", "Rule"))
     If Len(ruleCol) = 0 Then
         Err.Raise 5, "cTableStyler.ApplyStyleFromTable", "Style table requires a 'RuleType' (or 'Action'/'Type') column."
@@ -1842,21 +1845,38 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
     fontCol = FindStyleColName(cfgDf, Array("FontColor", "TextColor", "Color"))
     enabledCol = FindStyleColName(cfgDf, Array("Enabled", "Active", "IsEnabled"))
     scopeCol = FindStyleColName(cfgDf, Array("Scope", "Section", "TargetTable", "TableScope"))
+    prioCol = FindStyleColName(cfgDf, Array("Priority", "Order", "Seq", "Sequence"))
+    boldCol = FindStyleColName(cfgDf, Array("Bold", "IsBold"))
 
+    ' Optional deterministic priority ordering (in-memory sort)
+    If Len(prioCol) > 0 And cfgDf.RowCount > 1 Then
+        Dim execDf As cDataFrame
+        Set execDf = cfgDf.Clone()
+        execDf.Sort prioCol, True
+        Set cfgDf = execDf
+    End If
+
+    Dim paramDict As Object
+    Set paramDict = BuildStyleParamDict(Params)
+
+    Dim didBegin As Boolean
+    didBegin = False
+    If BatchUpdate And Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+
+    On Error GoTo ErrStyleTable
     Dim r As Long
     For r = 1 To cfgDf.RowCount
         If Len(enabledCol) > 0 Then
             If Not ParseStyleBool(cfgDf.Item(r, enabledCol), True) Then GoTo NextStyleRow
         End If
 
-        ' Filter by Scope if specified
-        If Len(scopeCol) > 0 And Len(TargetScope) > 0 Then
-            Dim rowScope As String
-            rowScope = UCase$(Trim$(CStr(cfgDf.Item(r, scopeCol))))
-            If Len(rowScope) > 0 And rowScope <> "ALL" And rowScope <> "*" Then
-                If StrComp(rowScope, UCase$(Trim$(TargetScope)), vbTextCompare) <> 0 Then
-                    GoTo NextStyleRow
-                End If
+        ' Filter by Scope if specified (supports comma-separated lists and wildcards)
+        If Len(scopeCol) > 0 And Len(Trim$(TargetScope)) > 0 Then
+            If Not ScopeMatchesTarget(CStr(cfgDf.Item(r, scopeCol)), TargetScope) Then
+                GoTo NextStyleRow
             End If
         End If
 
@@ -1869,19 +1889,47 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
         If Len(valCol) > 0 Then paramVal = Trim$(CStr(cfgDf.Item(r, valCol))) Else paramVal = ""
         If Len(opCol) > 0 Then opVal = Trim$(CStr(cfgDf.Item(r, opCol))) Else opVal = ""
 
+        If Not paramDict Is Nothing Then
+            targetVal = SubstituteStyleParams(targetVal, paramDict)
+            paramVal = SubstituteStyleParams(paramVal, paramDict)
+            opVal = SubstituteStyleParams(opVal, paramDict)
+        End If
+
+        Dim rawFill As Variant, rawFont As Variant
+        If Len(fillCol) > 0 Then
+            rawFill = cfgDf.Item(r, fillCol)
+            If Not paramDict Is Nothing And VarType(rawFill) = vbString Then rawFill = SubstituteStyleParams(CStr(rawFill), paramDict)
+        End If
+        If Len(fontCol) > 0 Then
+            rawFont = cfgDf.Item(r, fontCol)
+            If Not paramDict Is Nothing And VarType(rawFont) = vbString Then rawFont = SubstituteStyleParams(CStr(rawFont), paramDict)
+        End If
+
         Dim fillClr As Long, fontClr As Long
-        If Len(fillCol) > 0 Then fillClr = ParseStyleColor(cfgDf.Item(r, fillCol), -1) Else fillClr = -1
-        If Len(fontCol) > 0 Then fontClr = ParseStyleColor(cfgDf.Item(r, fontCol), -1) Else fontClr = -1
+        If Len(fillCol) > 0 Then fillClr = ParseStyleColor(rawFill, -1) Else fillClr = -1
+        If Len(fontCol) > 0 Then fontClr = ParseStyleColor(rawFont, -1) Else fontClr = -1
+
+        Dim isRowBold As Boolean
+        isRowBold = False
+        If Len(boldCol) > 0 Then isRowBold = ParseStyleBool(cfgDf.Item(r, boldCol), False)
 
         Select Case ruleType
             Case "THEME"
                 Dim thmName As String
                 thmName = IIf(Len(paramVal) > 0, paramVal, targetVal)
                 If Len(thmName) > 0 Then Me.ApplyTheme thmName
+            Case "REGISTERTHEME"
+                If Len(targetVal) > 0 And fillClr >= 0 Then
+                    Dim regFont As Long, regZebra As Long, regBorder As Long
+                    regFont = IIf(fontClr >= 0, fontClr, RGB(255, 255, 255))
+                    regZebra = ParseStyleColor(paramVal, RGB(242, 244, 248))
+                    regBorder = ParseStyleColor(opVal, RGB(217, 225, 232))
+                    Me.RegisterTheme targetVal, fillClr, regFont, regZebra, regBorder
+                End If
             Case "FONT"
                 Dim fntName As String
                 fntName = IIf(Len(paramVal) > 0, paramVal, targetVal)
-                If Len(fntName) > 0 Then Me.SetFont fntName
+                If Len(fntName) > 0 Then Me.SetFont fntName, IIf(IsNumeric(opVal), CDbl(opVal), 11#)
             Case "ZEBRA", "ZEBRASTRIPES"
                 If fillClr >= 0 Then Me.ApplyZebraStripes fillClr Else Me.ApplyZebraStripes
             Case "BORDERS"
@@ -1909,6 +1957,12 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 Me.SetGridlines ParseStyleBool(paramVal, True)
             Case "FORMAT", "NUMBERFORMAT"
                 If Len(targetVal) > 0 And Len(paramVal) > 0 Then Me.FormatColumns targetVal, paramVal
+            Case "FORMAT_CURRENCY", "CURRENCY", "MONEY"
+                If Len(targetVal) > 0 Then Me.FormatAsCurrency targetVal, IIf(Len(paramVal) > 0, paramVal, "$")
+            Case "FORMAT_PERCENT", "PERCENT", "PCT"
+                If Len(targetVal) > 0 Then Me.FormatAsPercent targetVal, IIf(IsNumeric(paramVal), CLng(paramVal), 1&)
+            Case "FORMAT_DATE", "DATE"
+                If Len(targetVal) > 0 Then Me.FormatAsDate targetVal, IIf(Len(paramVal) > 0, paramVal, "yyyy-mm-dd")
             Case "ALIGN", "ALIGNMENT"
                 If Len(targetVal) > 0 And Len(paramVal) > 0 Then Me.AlignColumn targetVal, ParseAlignCode(paramVal)
             Case "WIDTH", "COLWIDTH"
@@ -1941,8 +1995,14 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 If Len(targetVal) > 0 And Len(opVal) > 0 Then
                     Me.HighlightRowCondition targetVal, opVal, paramVal, _
                         IIf(fillClr >= 0, fillClr, 13561798), _
-                        IIf(fontClr >= 0, fontClr, 1875718)
+                        IIf(fontClr >= 0, fontClr, 1875718), isRowBold
                 End If
+            Case "HIGHLIGHTBLANKS"
+                If Len(targetVal) > 0 Then Me.HighlightBlanks targetVal, IIf(fillClr >= 0, fillClr, 10284031)
+            Case "HIGHLIGHTDUPLICATES"
+                If Len(targetVal) > 0 Then Me.HighlightDuplicates targetVal, IIf(fillClr >= 0, fillClr, 13551615)
+            Case "ICONSET", "ICONSETS"
+                If Len(targetVal) > 0 Then Me.ApplyIconSets targetVal, IIf(IsNumeric(paramVal), CLng(paramVal), 4&)
             Case "COLORSCALE"
                 If Len(targetVal) > 0 Then
                     Me.ApplyColorScale targetVal, fillClr, fontClr
@@ -1992,6 +2052,15 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 End If
             Case "AUTOFIT"
                 Me.AutoFitColumns IIf(IsNumeric(paramVal), CDbl(paramVal), 3#)
+            Case "AUTOFITWITHLIMITS"
+                Dim minW As Double, maxW As Double
+                minW = IIf(IsNumeric(paramVal), CDbl(paramVal), 8#)
+                maxW = IIf(IsNumeric(opVal), CDbl(opVal), 45#)
+                Me.AutoFitWithLimits minW, maxW
+            Case "CONVERTTOTABLE", "LISTOBJECT"
+                Me.ConvertToTable targetVal, IIf(Len(paramVal) > 0, paramVal, "TableStyleMedium2")
+            Case "CLEARFORMATS"
+                Me.ClearFormats
             Case "FULLTHEME"
                 Dim ftName As String
                 ftName = IIf(Len(paramVal) > 0, paramVal, IIf(Len(targetVal) > 0, targetVal, "NAVY"))
@@ -2005,7 +2074,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "AUTOSTYLE"
                 Dim asTheme As String
                 asTheme = IIf(Len(paramVal) > 0, paramVal, IIf(Len(targetVal) > 0, targetVal, "NAVY"))
-                Me.AutoStyle asTheme
+                Me.AutoStyle asTheme, opVal
             Case "AUTOTAGS", "AUTOCOLORTAGS"
                 If Len(targetVal) > 0 Then Me.AutoColorTags targetVal
             Case "SLICER", "SLICERS"
@@ -2018,7 +2087,16 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
 NextStyleRow:
     Next r
 
+    If didBegin Then Me.EndUpdate
     Set ApplyStyleFromTable = Me
+    Exit Function
+
+ErrStyleTable:
+    Dim errNum As Long, errSrc As String, errDesc As String
+    errNum = Err.Number: errSrc = Err.Source: errDesc = Err.Description
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    Err.Raise errNum, errSrc, errDesc
 End Function
 
 ' ------------------------------------------------------------------------------
@@ -2034,8 +2112,19 @@ Private Function ResolveStyleConfigDf(ByVal Source As Variant) As cDataFrame
         If Len(strName) = 0 Then
             Err.Raise 5, "cTableStyler.ApplyStyleFromTable", "TableName string cannot be blank."
         End If
-        If Not mWorksheet Is Nothing Then
-            df.LoadFromTableName mWorksheet, strName
+        Dim bangPos As Long
+        bangPos = InStr(1, strName, "!", vbBinaryCompare)
+        If bangPos > 1 Then
+            Dim sheetToken As String, tblToken As String, targetWb As Object
+            sheetToken = Trim$(Left$(strName, bangPos - 1))
+            If Left$(sheetToken, 1) = "'" And Right$(sheetToken, 1) = "'" And Len(sheetToken) >= 2 Then
+                sheetToken = Mid$(sheetToken, 2, Len(sheetToken) - 2)
+            End If
+            tblToken = Trim$(Mid$(strName, bangPos + 1))
+            Set targetWb = IIf(Not mWorksheet Is Nothing, mWorksheet.Parent, Application.ActiveWorkbook)
+            df.LoadFromTableName targetWb.Worksheets(sheetToken), tblToken
+        ElseIf Not mWorksheet Is Nothing Then
+            df.LoadFromTableName mWorksheet.Parent, strName
         Else
             df.LoadFromTableName Application.ActiveWorkbook, strName
         End If
@@ -3150,6 +3239,85 @@ Private Sub HighlightStatusKeywords(ByVal ColIdx As Long)
         Me.HighlightValues ColIdx, CStr(val), RGB(254, 226, 226), RGB(153, 27, 27)
     Next val
 End Sub
+
+Private Function BuildStyleParamDict(ByVal Params As Variant) As Object
+    If IsEmpty(Params) Or IsNull(Params) Then Exit Function
+    Dim d As Object
+    Set d = CreateObject("Scripting.Dictionary")
+    d.CompareMode = vbTextCompare
+
+    If IsObject(Params) Then
+        If Params Is Nothing Then Exit Function
+        If TypeOf Params Is cDataFrame Then
+            Dim cfgDf As cDataFrame
+            Set cfgDf = Params
+            If cfgDf.ColumnCount >= 2 Then
+                Dim rIdx As Long
+                For rIdx = 1 To cfgDf.RowCount
+                    d(Trim$(CStr(cfgDf.Item(rIdx, 1)))) = CStr(cfgDf.Item(rIdx, 2))
+                Next rIdx
+            End If
+            Set BuildStyleParamDict = d
+            Exit Function
+        Else
+            On Error Resume Next
+            Dim kItem As Variant
+            For Each kItem In Params.Keys
+                d(Trim$(CStr(kItem))) = CStr(Params.Item(kItem))
+            Next kItem
+            On Error GoTo 0
+            Set BuildStyleParamDict = d
+            Exit Function
+        End If
+    ElseIf VarType(Params) = vbString Then
+        Dim parts As Variant, p As Variant, eqPos As Long
+        parts = Split(CStr(Params), ";")
+        For Each p In parts
+            eqPos = InStr(1, CStr(p), "=", vbBinaryCompare)
+            If eqPos > 1 Then
+                d(Trim$(Left$(CStr(p), eqPos - 1))) = Trim$(Mid$(CStr(p), eqPos + 1))
+            End If
+        Next p
+        Set BuildStyleParamDict = d
+    End If
+End Function
+
+Private Function SubstituteStyleParams(ByVal RawText As String, ByVal ParamDict As Object) As String
+    Dim s As String
+    s = RawText
+    If ParamDict Is Nothing Or InStr(1, s, "{{", vbBinaryCompare) = 0 Then
+        SubstituteStyleParams = s
+        Exit Function
+    End If
+    Dim k As Variant
+    For Each k In ParamDict.Keys
+        s = Replace$(s, "{{" & CStr(k) & "}}", CStr(ParamDict.Item(k)), 1, -1, vbTextCompare)
+    Next k
+    SubstituteStyleParams = s
+End Function
+
+Private Function ScopeMatchesTarget(ByVal RowScopeRaw As String, ByVal TargetScope As String) As Boolean
+    Dim ucRow As String, ucTarget As String
+    ucRow = UCase$(Trim$(RowScopeRaw))
+    ucTarget = UCase$(Trim$(TargetScope))
+    If Len(ucRow) = 0 Or ucRow = "ALL" Or ucRow = "*" Then
+        ScopeMatchesTarget = True
+        Exit Function
+    End If
+
+    Dim tokens As Variant, tok As Variant, cleanTok As String
+    tokens = Split(ucRow, ",")
+    For Each tok In tokens
+        cleanTok = Trim$(CStr(tok))
+        If Len(cleanTok) > 0 Then
+            If ucTarget Like cleanTok Then
+                ScopeMatchesTarget = True
+                Exit Function
+            End If
+        End If
+    Next tok
+    ScopeMatchesTarget = False
+End Function
 
 Private Sub CheckAttached(ByVal MethodName As String)
     If mWorksheet Is Nothing Or mTopLeftCell Is Nothing Then

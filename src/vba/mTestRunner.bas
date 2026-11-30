@@ -98,6 +98,7 @@ Public Function RunAllTests() As String
     Test_RowLevelDataDiff
     Test_SlicersPdfPackAndFuzzyMerge
     Test_DynamicZeroConfigStyling
+    Test_AdvancedTableStyleParamsAndPerf
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5149,4 +5150,82 @@ TestFail:
     ThisWorkbook.Worksheets("DynStyleTest").Delete
     On Error GoTo 0
     RecordFailure "Test_DynamicZeroConfigStyling", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 56: Advanced TableName Style Params, Cross-Sheet Lookup, Priority & Batch
+' ------------------------------------------------------------------------------
+Private Sub Test_AdvancedTableStyleParamsAndPerf()
+    On Error GoTo TestFail
+    LogPrint "[TEST 56] Advanced TableName Style Params, Cross-Sheet & Priority Suite..."
+
+    Dim xlApp As Object
+    Set xlApp = ThisWorkbook.Application
+    xlApp.DisplayAlerts = False
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("AdvCfgSheet").Delete
+    ThisWorkbook.Worksheets("AdvDataSheet").Delete
+    On Error GoTo TestFail
+
+    Dim wsCfg As Object, wsData As Object
+    Set wsCfg = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsCfg.Name = "AdvCfgSheet"
+    Set wsData = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsData.Name = "AdvDataSheet"
+
+    ' Put data on AdvDataSheet
+    wsData.Range("B2:E5").Value = Array("EmpID", "Dept", "Salary", "Score")
+    wsData.Range("B3:E3").Value = Array("E1", "Eng", 50000#, 92)
+    wsData.Range("B4:E4").Value = Array("E2", "Sales", 35000#, 75)
+    wsData.Range("B5:E5").Value = Array("E3", "Ops", 42000#, 88)
+
+    ' Put style config table on a DIFFERENT sheet (AdvCfgSheet) with Priority, Scope wildcards, and {{placeholders}}
+    Dim dfCfg As New cDataFrame
+    dfCfg.AddColumn "Priority": dfCfg.AddColumn "Scope": dfCfg.AddColumn "RuleType"
+    dfCfg.AddColumn "Target": dfCfg.AddColumn "Param1": dfCfg.AddColumn "Param2"
+    dfCfg.AddColumn "FillColor": dfCfg.AddColumn "Bold"
+
+    ' Intentionally out of priority order (Priority 30 before 10) to verify Priority sorting!
+    dfCfg.AddRow 30, "Sales*, Ops*", "FORMAT_CURRENCY", "Salary", "{{curr}}", "", "", False
+    dfCfg.AddRow 10, "ALL", "REGISTERTHEME", "{{custom_theme}}", "#E0F2FE", "#BAE6FD", "{{hdr_hex}}", False
+    dfCfg.AddRow 20, "Sales*, Ops*", "FULLTHEME", "{{custom_theme}}", "", "", "", False
+    dfCfg.AddRow 40, "Sales*", "HIGHLIGHTROW", "Salary", "{{min_sal}}", ">=", "#DCFCE7", True
+    dfCfg.AddRow 50, "OtherOnly", "THEME", "CRIMSON", "", "", "", False
+    dfCfg.AddRow 60, "ALL", "AUTOFITWITHLIMITS", "", "12", "30", "", False
+
+    dfCfg.ToListObject wsCfg.Range("A1"), "tbl_CrossSheetStyles"
+
+    Dim sty As New cTableStyler
+    sty.AttachRange wsData.Range("B2:E5"), HasHeaders:=True
+    sty.ApplyStyleFromTable "tbl_CrossSheetStyles", _
+                            TargetScope:="Sales_Q4", _
+                            Params:="custom_theme=CORP_SKY; hdr_hex=#1E3A8A; curr=฿; min_sal=45000", _
+                            BatchUpdate:=True
+
+    AssertEqual CLng(wsData.Range("B2").Interior.Color), RGB(30, 58, 138), "Cross-sheet REGISTERTHEME + FULLTHEME applied #1E3A8A"
+    AssertTrue InStr(1, CStr(wsData.Range("D3").NumberFormat), "฿", vbBinaryCompare) > 0, "Scope wildcard + {{curr}} formatted Salary with ฿"
+    AssertTrue wsData.Range("B3:E3").FormatConditions.Count > 0, "HIGHLIGHTROW with {{min_sal}} added conditional formatting"
+    AssertTrue wsData.Columns("B").ColumnWidth >= 12, "AUTOFITWITHLIMITS enforced min width 12"
+
+    ' Also test explicit Sheet!TableName syntax
+    sty.ApplyStyleFromTable "AdvCfgSheet!tbl_CrossSheetStyles", _
+                            TargetScope:="Ops_2026", _
+                            Params:="custom_theme=CORP_SKY; hdr_hex=#0F766E; curr=$; min_sal=40000"
+    AssertEqual CLng(wsData.Range("B2").Interior.Color), RGB(15, 118, 110), "Explicit Sheet!TableName syntax applied #0F766E"
+
+    On Error Resume Next
+    wsCfg.Delete
+    wsData.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr As String
+    failErr = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("AdvCfgSheet").Delete
+    ThisWorkbook.Worksheets("AdvDataSheet").Delete
+    On Error GoTo 0
+    RecordFailure "Test_AdvancedTableStyleParamsAndPerf", failErr
 End Sub

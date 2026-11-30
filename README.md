@@ -1046,6 +1046,17 @@ sty.AutoColorTags "Department"
 sty.ApplyStyleSpec "theme=CHARCOAL_GOLD; headerheight=28; rowheight=20; tags=Department; money=Budget; autofit=true"
 ```
 
+### Example 30: Parameterized Cross-Sheet `ApplyStyleFromTable` (`{{params}}`, `Scope` Wildcards & `Priority`)
+
+```vb
+' Style config table "tbl_CrossSheetStyles" can live on a dedicated Config sheet (or use "Config!tbl_CrossSheetStyles"):
+' Columns: Priority | Scope | RuleType | Target | Param1 | Param2 | FillColor | Bold
+sty.ApplyStyleFromTable "tbl_CrossSheetStyles", _
+                        TargetScope:="Sales_Q4", _
+                        Params:="custom_theme=CORP_SKY; hdr_hex=#1E3A8A; curr=฿; min_sal=45000", _
+                        BatchUpdate:=True
+```
+
 ---
 
 ## 6. End-to-End Demo Use-Cases (`mDemoWorkflow.bas`)
