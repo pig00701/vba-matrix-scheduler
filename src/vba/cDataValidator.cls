@@ -692,12 +692,12 @@ Public Function AddRulesFromTable(ByVal RuleTableOrDf As Variant) As cDataValida
         End If
 
         Dim targetCol As String
-        targetCol = Trim$(CStr(ruleDf.Item(r, colNameCol)))
+        targetCol = Trim$(mSafeGuard.SafeStr(ruleDf.Item(r, colNameCol)))
         If Len(targetCol) = 0 Then GoTo NextRuleRow
 
         Dim expType As VbVarType
         expType = vbEmpty
-        If Len(typeCol) > 0 Then expType = ParseExpectedVarType(CStr(ruleDf.Item(r, typeCol)))
+        If Len(typeCol) > 0 Then expType = ParseExpectedVarType(mSafeGuard.SafeStr(ruleDf.Item(r, typeCol)))
 
         Dim allowNull As Boolean
         allowNull = True
@@ -743,7 +743,7 @@ Public Function AddRulesFromTable(ByVal RuleTableOrDf As Variant) As cDataValida
         allowedV = Empty
         If Len(allowedCol) > 0 Then
             Dim rawAllowed As String
-            rawAllowed = Trim$(CStr(ruleDf.Item(r, allowedCol)))
+            rawAllowed = Trim$(mSafeGuard.SafeStr(ruleDf.Item(r, allowedCol)))
             If Len(rawAllowed) > 0 Then
                 Dim parts() As String, idx As Long
                 If InStr(rawAllowed, "|") > 0 Then
@@ -760,7 +760,7 @@ Public Function AddRulesFromTable(ByVal RuleTableOrDf As Variant) As cDataValida
 
         Dim patStr As String
         patStr = ""
-        If Len(patternCol) > 0 Then patStr = Trim$(CStr(ruleDf.Item(r, patternCol)))
+        If Len(patternCol) > 0 Then patStr = Trim$(mSafeGuard.SafeStr(ruleDf.Item(r, patternCol)))
 
         Me.AddRule targetCol, ExpectedType:=expType, AllowNull:=allowNull, _
                    IsUnique:=isUniq, MinVal:=minV, MaxVal:=maxV, _
@@ -833,7 +833,7 @@ Private Function ParseExpectedVarType(ByVal TypeStr As String) As VbVarType
 End Function
 
 Private Function ParseRuleBool(ByVal Val As Variant, Optional ByVal DefaultVal As Boolean = False) As Boolean
-    If IsEmpty(Val) Or IsNull(Val) Then
+    If IsEmpty(Val) Or IsNull(Val) Or IsError(Val) Then
         ParseRuleBool = DefaultVal
         Exit Function
     End If
@@ -842,7 +842,7 @@ Private Function ParseRuleBool(ByVal Val As Variant, Optional ByVal DefaultVal A
         Exit Function
     End If
     Dim s As String
-    s = UCase$(Trim$(CStr(Val)))
+    s = UCase$(Trim$(mSafeGuard.SafeStr(Val)))
     If Len(s) = 0 Then
         ParseRuleBool = DefaultVal
     ElseIf s = "TRUE" Or s = "YES" Or s = "Y" Or s = "1" Then

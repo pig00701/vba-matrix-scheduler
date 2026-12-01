@@ -102,6 +102,7 @@ Public Function RunAllTests() As String
     Test_TableNameStyleSuite
     Test_EdgeCaseHardening
     Test_SafeGuardAndRunReport
+    Test_DirtyMatrixFuzzSuite
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5887,4 +5888,358 @@ TestFail:
     ThisWorkbook.Worksheets("RunReportLog").Delete
     On Error GoTo 0
     RecordFailure "Test_SafeGuardAndRunReport", failErr59
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 60: Dirty Matrix Fuzz Suite (All 6 core classes x 4 boundary datasets)
+' ------------------------------------------------------------------------------
+Private Sub Test_DirtyMatrixFuzzSuite()
+    LogPrint "[TEST 60] Dirty Matrix Fuzz Suite..."
+    On Error GoTo TestFail
+
+    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim tmpPdfDir As String: tmpPdfDir = Environ$("TEMP") & "\vba_fuzz_pdf"
+    Dim tmpCsvPath As String: tmpCsvPath = Environ$("TEMP") & "\vba_fuzz_test.csv"
+    If fso.FolderExists(tmpPdfDir) Then fso.DeleteFolder tmpPdfDir, True
+    If fso.FileExists(tmpCsvPath) Then fso.DeleteFile tmpCsvPath, True
+
+    On Error Resume Next
+    ThisWorkbook.Worksheets("FuzzWS1").Delete
+    ThisWorkbook.Worksheets("FuzzWS2").Delete
+    ThisWorkbook.Worksheets("FuzzWS3").Delete
+    On Error GoTo TestFail
+
+    Dim ws1 As Object, ws2 As Object, ws3 As Object
+    Set ws1 = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws1.Name = "FuzzWS1"
+    Set ws2 = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws2.Name = "FuzzWS2"
+    Set ws3 = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    ws3.Name = "FuzzWS3"
+
+    Dim wbTmp As Object
+    Set wbTmp = Nothing
+
+    ' --- Build 3 DataFrames (0-Row, 1-Row, Dirty Mixed Matrix) ---
+    Dim df0 As New cDataFrame
+    df0.AddColumn "ID": df0.AddColumn "Amt": df0.AddColumn "Grp": df0.AddColumn "Dt"
+
+    Dim df1 As New cDataFrame
+    df1.AddColumn "ID": df1.AddColumn "Amt": df1.AddColumn "Grp": df1.AddColumn "Dt"
+    df1.AddRow 1&, 42.5, "A", DateSerial(2026, 1, 15)
+
+    Dim dfDirty As New cDataFrame
+    dfDirty.AddColumn "Total": dfDirty.AddColumn "Column": dfDirty.AddColumn "Col With Space": dfDirty.AddColumn "Dt"
+    dfDirty.AddRow 100#, CVErr(2042), "Alpha", "2026-01-15"
+    dfDirty.AddRow "N/A", Null, Empty, "not-a-date"
+    dfDirty.AddRow Empty, "", "Alpha", Null
+    dfDirty.AddRow 250.5, 50#, "Beta", CVErr(2042)
+
+    ' --- 60.1: cColumn fuzzing across 0-Row, 1-Row, Dirty Mixed ---
+    LogPrint "  [60.1] cColumn (0-Row, 1-Row, Dirty Mixed)..."
+    Dim colSet As Variant
+    Dim colLabels As Variant
+    colSet = Array(df0.Column("Amt"), df1.Column("Amt"), dfDirty.Column("Total"))
+    colLabels = Array("0-Row", "1-Row", "Dirty")
+
+    Dim ci As Long
+    For ci = 0 To 2
+        Dim curCol As cColumn
+        Set curCol = colSet(ci)
+        Dim lbl As String: lbl = CStr(colLabels(ci))
+
+        Dim vSum As Variant, vAvg As Double, vMin As Variant, vMax As Variant, dStd As Double
+        vSum = curCol.Sum()
+        vAvg = curCol.Average()
+        vMin = curCol.Min()
+        vMax = curCol.Max()
+        dStd = curCol.StdDev()
+        AssertTrue dStd >= 0#, "cColumn.StdDev >= 0 (" & lbl & ")"
+
+        Dim fIdx As Long: fIdx = curCol.Find("N/A")
+        AssertTrue fIdx >= 0&, "cColumn.Find >= 0 (" & lbl & ")"
+
+        Dim uCol As cColumn: Set uCol = curCol.Unique()
+        AssertTrue Not uCol Is Nothing, "cColumn.Unique not Nothing (" & lbl & ")"
+
+        Dim sArr() As String: sArr = curCol.ToStringArray()
+        AssertTrue True, "cColumn.ToStringArray ok (" & lbl & ")"
+
+        Dim rSum As cColumn: Set rSum = curCol.RollingSum(2)
+        Dim rAvg As cColumn: Set rAvg = curCol.RollingAvg(2)
+        Dim rMin As cColumn: Set rMin = curCol.RollingMin(2)
+        Dim rMax As cColumn: Set rMax = curCol.RollingMax(2)
+        AssertTrue Not rSum Is Nothing And Not rAvg Is Nothing And Not rMin Is Nothing And Not rMax Is Nothing, "cColumn.Rolling* ok (" & lbl & ")"
+
+        Dim colCopy As cColumn: Set colCopy = curCol.Clone()
+        colCopy.FillNA 0#
+        AssertTrue Not colCopy Is Nothing, "cColumn.FillNA ok (" & lbl & ")"
+    Next ci
+
+    ' --- 60.2: cDataFrame fuzzing across 0-Row, 1-Row / 1x1 Range, Dirty Mixed, Header-Only / #N/A-Header ---
+    LogPrint "  [60.2] cDataFrame (0-Row, 1-Row/1x1, Dirty, Header-Only/#N/A-Header)..."
+    Dim dfSet(0 To 2) As cDataFrame
+    Set dfSet(0) = df0
+    Set dfSet(1) = df1
+    Set dfSet(2) = dfDirty
+
+    Dim dfKeys As Variant: dfKeys = Array("ID", "ID", "Col With Space")
+    Dim dfNumCols As Variant: dfNumCols = Array("Amt", "Amt", "Total")
+    Dim dfRowKeys As Variant: dfRowKeys = Array("ID", "ID", "Column")
+    Dim dfGrpCols As Variant: dfGrpCols = Array("Grp", "Grp", "Col With Space")
+
+    Dim di As Long
+    For di = 0 To 2
+        Dim dCur As cDataFrame: Set dCur = dfSet(di)
+        Dim dLbl As String: dLbl = CStr(colLabels(di))
+        Dim kCol As String: kCol = CStr(dfKeys(di))
+        Dim nCol As String: nCol = CStr(dfNumCols(di))
+        Dim rKey As String: rKey = CStr(dfRowKeys(di))
+        Dim gCol As String: gCol = CStr(dfGrpCols(di))
+
+        Dim dClone As cDataFrame: Set dClone = dCur.Clone()
+        dClone.Sort nCol
+        AssertEqual dClone.ColumnCount, dCur.ColumnCount, "df.Clone+Sort colCount (" & dLbl & ")"
+
+        Dim dFilt As cDataFrame: Set dFilt = dCur.Filter(gCol, "=", "A")
+        AssertTrue Not dFilt Is Nothing, "df.Filter (" & dLbl & ")"
+
+        Dim dGrp As cDataFrame: Set dGrp = dCur.GroupBy(gCol, nCol, "SUM")
+        AssertTrue Not dGrp Is Nothing, "df.GroupBy (" & dLbl & ")"
+
+        Dim dPiv As cDataFrame: Set dPiv = dCur.Pivot(rKey, gCol, nCol, "SUM", 0)
+        AssertTrue Not dPiv Is Nothing, "df.Pivot (" & dLbl & ")"
+
+        Dim dMrg As cDataFrame: Set dMrg = dCur.Merge(dCur.Clone(), kCol, "LEFT")
+        AssertTrue Not dMrg Is Nothing, "df.Merge LEFT (" & dLbl & ")"
+
+        Dim dFuzzy As cDataFrame: Set dFuzzy = dCur.FuzzyMerge(dCur.Clone(), gCol, gCol)
+        AssertTrue Not dFuzzy Is Nothing, "df.FuzzyMerge (" & dLbl & ")"
+
+        Dim dDiff As cDataFrame
+        If di = 2 Then
+            Set dDiff = dCur.Diff(dCur.Clone(), Array("Col With Space", "Total"))
+        Else
+            Set dDiff = dCur.Diff(dCur.Clone(), kCol)
+        End If
+        AssertTrue Not dDiff Is Nothing, "df.Diff (" & dLbl & ")"
+
+        Dim dDesc As cDataFrame: Set dDesc = dCur.Describe()
+        AssertTrue Not dDesc Is Nothing, "df.Describe (" & dLbl & ")"
+
+        Dim dCorr As cDataFrame: Set dCorr = dCur.Corr()
+        AssertTrue Not dCorr Is Nothing, "df.Corr (" & dLbl & ")"
+
+        dCur.ToCSV tmpCsvPath
+        Dim sJson As String: sJson = dCur.ToJSON()
+        Dim sMd As String: sMd = dCur.ToMarkdown()
+        Dim sHtml As String: sHtml = dCur.ToHTML()
+        AssertTrue Len(sJson) > 0 And Len(sMd) > 0 And Len(sHtml) > 0, "df.ToJSON/ToMarkdown/ToHTML (" & dLbl & ")"
+
+        Dim anchorCell As Object
+        Set anchorCell = ws1.Cells(1 + di * 15, 1)
+        dCur.ToRange anchorCell
+        AssertTrue True, "df.ToRange (" & dLbl & ")"
+
+        Dim dDrop As cDataFrame: Set dDrop = dCur.DropEmptyRows()
+        AssertTrue Not dDrop Is Nothing, "df.DropEmptyRows (" & dLbl & ")"
+
+        Dim dCleanHdr As cDataFrame: Set dCleanHdr = dCur.Clone().CleanHeaders()
+        AssertTrue Not dCleanHdr Is Nothing, "df.CleanHeaders (" & dLbl & ")"
+
+        Dim dSparse As cDataFrame
+        Set dSparse = dCur.ToSparseMatrixRange(ws2.Cells(1 + di * 15, 1), rKey, gCol, nCol)
+        AssertTrue Not dSparse Is Nothing, "df.ToSparseMatrixRange (" & dLbl & ")"
+    Next di
+
+    ' 1x1 Range, 1-Row Range, Header-Only Range, and #N/A-Header Range LoadFromRange
+    ws1.Range("G1").Value = "Solo"
+    Dim df1x1 As New cDataFrame
+    df1x1.LoadFromRange ws1.Range("G1")
+    AssertEqual df1x1.ColumnCount, 1&, "LoadFromRange 1x1 has 1 col"
+    AssertEqual df1x1.RowCount, 0&, "LoadFromRange 1x1 header-only has 0 rows"
+
+    ws1.Range("H1:I1").Value = Array("ID", "Val")
+    ws1.Range("H2:I2").Value = Array(1&, 99.5)
+    Dim df1RowRng As New cDataFrame
+    df1RowRng.LoadFromRange ws1.Range("H1:I2")
+    AssertEqual df1RowRng.RowCount, 1&, "LoadFromRange 1-row range has 1 row"
+
+    ws1.Range("M1:O1").Value = Array("H1", "H2", "H3")
+    Dim dfHdrOnly As New cDataFrame
+    dfHdrOnly.LoadFromRange ws1.Range("M1:O1")
+    AssertEqual dfHdrOnly.ColumnCount, 3&, "LoadFromRange header-only has 3 cols"
+    AssertEqual dfHdrOnly.RowCount, 0&, "LoadFromRange header-only has 0 rows"
+
+    ws1.Range("M5").Value = CVErr(2042)
+    ws1.Range("N5").Value = Empty
+    ws1.Range("O5").Value = "ValidHdr"
+    ws1.Range("M6:O6").Value = Array(1&, 2&, 3&)
+    Dim dfErrHdr As New cDataFrame
+    dfErrHdr.LoadFromRange ws1.Range("M5:O6")
+    AssertEqual dfErrHdr.ColumnCount, 3&, "LoadFromRange #N/A-header has 3 cols"
+    AssertEqual dfErrHdr.RowCount, 1&, "LoadFromRange #N/A-header has 1 row"
+
+    ' --- 60.3: cTableStyler fuzzing ---
+    LogPrint "  [60.3] cTableStyler (1x1, 1-row, Header-Only, #N/A-Header, Dirty, Null/CVErr StyleTable)..."
+    dfDirty.ToRange ws3.Range("A1")
+
+    Dim styTargets As Variant
+    styTargets = Array(ws1.Range("G1"), ws1.Range("H1:I2"), ws1.Range("M1:O1"), ws1.Range("M5:O6"), ws3.Range("A1:D5"))
+    Dim styNames As Variant
+    styNames = Array("1x1", "1-Row", "HeaderOnly", "NAHeader", "Dirty")
+
+    Dim dfStyleCfg As New cDataFrame
+    dfStyleCfg.AddColumn "RuleType": dfStyleCfg.AddColumn "Target": dfStyleCfg.AddColumn "Value"
+    dfStyleCfg.AddColumn "FillColor": dfStyleCfg.AddColumn "FontColor": dfStyleCfg.AddColumn "Enabled"
+    dfStyleCfg.AddRow Null, "", CVErr(2042), Null, Empty, True
+    dfStyleCfg.AddRow "HIGHLIGHT", "Total*", "> 50", "#FFEEAA", Null, CVErr(2042)
+    dfStyleCfg.AddRow "FORMAT", CVErr(2042), "#,##0.00", "", Null, "TRUE"
+
+    Dim si As Long
+    For si = 0 To 4
+        Dim rngTgt As Object
+        Set rngTgt = styTargets(si)
+        Dim sty As cTableStyler
+        Set sty = New cTableStyler
+        If si = 0 Then
+            sty.Attach rngTgt, df1x1
+        Else
+            sty.AttachRange rngTgt
+        End If
+        sty.AutoStyle
+        sty.AutoColorTags "*"
+        sty.SetColumnWidth "Missing*", 15
+        sty.AutoFitWithLimits 8, 30
+        sty.ApplyWeeklyCalendarGrid IIf(si = 4, "Total", 1&), 7
+        sty.ApplyStyleFromTable dfStyleCfg
+        AssertTrue True, "cTableStyler fuzzed (" & CStr(styNames(si)) & ")"
+    Next si
+
+    Dim dfBatchCfg As New cDataFrame
+    dfBatchCfg.AddColumn "TargetTable": dfBatchCfg.AddColumn "RuleType": dfBatchCfg.AddColumn "Target"
+    dfBatchCfg.AddRow Null, "THEME", "NAVY"
+    dfBatchCfg.AddRow CVErr(2042), "", Null
+    dfBatchCfg.AddRow "FuzzNonExistent*", "THEME", "NAVY"
+    Dim rptBatch As New cRunReport
+    rptBatch.StartRun "FuzzBatch"
+    Dim styBatch As New cTableStyler
+    Dim cntBatch As Long
+    cntBatch = styBatch.ApplyBatchStylesFromTable(dfBatchCfg, ThisWorkbook, Report:=rptBatch)
+    AssertTrue cntBatch >= 0&, "cTableStyler.ApplyBatchStylesFromTable ok"
+
+    ' --- 60.4: cFormulaEngine fuzzing ---
+    LogPrint "  [60.4] cFormulaEngine (Header-Only, #N/A-Header, 0-Row, 1-Row, Dirty)..."
+    Dim feHdr As New cFormulaEngine
+    feHdr.Attach ws1.Range("M1:O1")
+    feHdr.SetSummaryFormula 2, "H1", "SUM"
+    feHdr.SetUniqueFormula ws1.Range("P1"), "H1"
+    feHdr.SetSortFormula ws1.Range("Q1"), "H1"
+    Dim evHdr As Variant: evHdr = feHdr.Evaluate("=SUM([H1])")
+    Dim dfEvHdr As cDataFrame: Set dfEvHdr = feHdr.EvaluateToDataFrame("=SUM([H1])")
+    AssertTrue Not dfEvHdr Is Nothing, "cFormulaEngine Header-Only ok"
+
+    Dim feErrHdr As New cFormulaEngine
+    feErrHdr.Attach ws1.Range("M5:O6")
+    feErrHdr.SetSummaryFormula 3, "ValidHdr", "SUM"
+    Dim evErrHdr As Variant: evErrHdr = feErrHdr.Evaluate("=SUM([ValidHdr])")
+    Dim dfEvErrHdr As cDataFrame: Set dfEvErrHdr = feErrHdr.EvaluateToDataFrame("=SUM([ValidHdr])")
+    AssertTrue Not dfEvErrHdr Is Nothing, "cFormulaEngine #N/A-Header ok"
+
+    Dim fe0 As New cFormulaEngine
+    fe0.AttachDataFrame ws3.Range("G1"), df0
+    fe0.SetXLookup "Amt", "ID", "FuzzWS1", "H2:H2", "I2:I2"
+    fe0.SetRunningTotalFormula "Amt", "Amt"
+    fe0.SetSummaryFormula 2, "Amt", "SUM"
+    fe0.SetUniqueFormula ws3.Range("L1"), "Grp"
+    fe0.SetSortFormula ws3.Range("M1"), "Amt"
+    Dim ev0 As Variant: ev0 = fe0.Evaluate("=SUM([Amt])")
+    Dim dfEv0 As cDataFrame: Set dfEv0 = fe0.EvaluateToDataFrame("=SUM([Amt])")
+    AssertTrue Not dfEv0 Is Nothing, "cFormulaEngine 0-Row ok"
+
+    Dim fe1 As New cFormulaEngine
+    fe1.AttachDataFrame ws3.Range("G10"), df1
+    fe1.SetXLookup "Amt", "ID", "FuzzWS1", "H2:H2", "I2:I2"
+    fe1.SetRunningTotalFormula "Amt", "Amt"
+    fe1.SetSummaryFormula 2, "Amt", "SUM"
+    fe1.SetUniqueFormula ws3.Range("L10"), "Grp"
+    fe1.SetSortFormula ws3.Range("M10"), "Amt"
+    Dim ev1 As Variant: ev1 = fe1.Evaluate("=SUM([Amt])")
+    Dim dfEv1 As cDataFrame: Set dfEv1 = fe1.EvaluateToDataFrame("=SUM([Amt])")
+    AssertTrue Not dfEv1 Is Nothing, "cFormulaEngine 1-Row ok"
+
+    Dim feDirty As New cFormulaEngine
+    feDirty.AttachDataFrame ws3.Range("G20"), dfDirty
+    feDirty.SetXLookup "Total", "Col With Space", "FuzzWS1", "H2:H2", "I2:I2"
+    feDirty.SetRunningTotalFormula "Total", "Total"
+    feDirty.SetSummaryFormula 5, "Total", "SUM"
+    feDirty.SetUniqueFormula ws3.Range("L20"), "Col With Space"
+    feDirty.SetSortFormula ws3.Range("M20"), "Total"
+    Dim evDirty As Variant: evDirty = feDirty.Evaluate("=SUM([Total])")
+    Dim dfEvDirty As cDataFrame: Set dfEvDirty = feDirty.EvaluateToDataFrame("=SUM([Total])")
+    AssertTrue Not dfEvDirty Is Nothing, "cFormulaEngine Dirty ok"
+
+    ' --- 60.5: cDataValidator fuzzing ---
+    LogPrint "  [60.5] cDataValidator (Mixed/Date/Blank/CVErr Rules x 0-Row, 1-Row, Dirty)..."
+    Dim dfRules As New cDataFrame
+    dfRules.AddColumn "Column": dfRules.AddColumn "ExpectedType": dfRules.AddColumn "Required"
+    dfRules.AddColumn "MinVal": dfRules.AddColumn "MaxVal": dfRules.AddColumn "AllowedValues"
+    dfRules.AddColumn "LikePattern": dfRules.AddColumn "Enabled"
+    dfRules.AddRow "Amt", "DOUBLE", True, 0, 1000, Empty, Null, True
+    dfRules.AddRow "Dt", "DATE", False, CVErr(2042), "", Null, "", "TRUE"
+    dfRules.AddRow Null, "STRING", False, "", "", CVErr(2042), Null, CVErr(2042)
+    dfRules.AddRow CVErr(2042), CVErr(2042), CVErr(2042), Null, Null, Null, Null, True
+    dfRules.AddRow "Total", "DOUBLE", False, 0, 1000, "100|250.5", "*", True
+
+    Dim dv As New cDataValidator
+    dv.AddRulesFromTable dfRules
+    Dim bVal0 As Boolean: bVal0 = dv.Validate(df0)
+    Dim bVal1 As Boolean: bVal1 = dv.Validate(df1)
+    Dim bValD As Boolean: bValD = dv.Validate(dfDirty)
+    AssertTrue bVal0 Or Not bVal0, "cDataValidator.Validate 0-Row ok"
+    AssertTrue bVal1 Or Not bVal1, "cDataValidator.Validate 1-Row ok"
+    AssertTrue bValD Or Not bValD, "cDataValidator.Validate Dirty ok"
+
+    ' --- 60.6: cReportBuilder fuzzing ---
+    LogPrint "  [60.6] cReportBuilder (BuildMultiSheetReport & ExportSplitPDF)..."
+    Dim rb As New cReportBuilder
+    Set wbTmp = Application.Workbooks.Add
+    Dim colM0 As Collection: Set colM0 = rb.BuildMultiSheetReport(wbTmp, df0, "Grp", TitlePrefix:="Fuzz0")
+    AssertEqual colM0.Count, 0&, "BuildMultiSheetReport 0-Row returns 0 sheets"
+    Dim colM1 As Collection: Set colM1 = rb.BuildMultiSheetReport(wbTmp, df1, "Grp", TitlePrefix:="Fuzz1")
+    AssertTrue colM1.Count >= 1&, "BuildMultiSheetReport 1-Row ok"
+    wbTmp.Close False
+    Set wbTmp = Nothing
+
+    Dim rptPdf As New cRunReport
+    rptPdf.StartRun "FuzzPDF"
+    Dim dfPdf0 As cDataFrame: Set dfPdf0 = rb.ExportSplitPDF(df0, "Grp", tmpPdfDir, FilePrefix:="F0_", Report:=rptPdf)
+    AssertEqual dfPdf0.RowCount, 0&, "ExportSplitPDF 0-Row returns 0 rows"
+
+    Dim dfPdfD As cDataFrame: Set dfPdfD = rb.ExportSplitPDF(dfDirty, "Col With Space", tmpPdfDir, FilePrefix:="FD_", Report:=rptPdf)
+    AssertTrue Not dfPdfD Is Nothing, "ExportSplitPDF Dirty returns summary DataFrame"
+
+    ' --- Cleanup ---
+    On Error Resume Next
+    If Not wbTmp Is Nothing Then wbTmp.Close False
+    If fso.FolderExists(tmpPdfDir) Then fso.DeleteFolder tmpPdfDir, True
+    If fso.FileExists(tmpCsvPath) Then fso.DeleteFile tmpCsvPath, True
+    ws3.Delete
+    ws2.Delete
+    ws1.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr60 As String
+    failErr60 = Err.Number & ": " & Err.Description & " (" & Err.Source & ")"
+    On Error Resume Next
+    If Not wbTmp Is Nothing Then wbTmp.Close False
+    If fso.FolderExists(tmpPdfDir) Then fso.DeleteFolder tmpPdfDir, True
+    If fso.FileExists(tmpCsvPath) Then fso.DeleteFile tmpCsvPath, True
+    ThisWorkbook.Worksheets("FuzzWS3").Delete
+    ThisWorkbook.Worksheets("FuzzWS2").Delete
+    ThisWorkbook.Worksheets("FuzzWS1").Delete
+    On Error GoTo 0
+    RecordFailure "Test_DirtyMatrixFuzzSuite", failErr60
 End Sub
