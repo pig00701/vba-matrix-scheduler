@@ -1346,9 +1346,17 @@ Public Function BuildMultiSheetReport(ByVal TargetWorkbook As Object, _
     If Not Df.HasColumn(GroupColumn) Then
         Err.Raise 5, SRC & ".BuildMultiSheetReport", "GroupColumn '" & GroupColumn & "' not found in DataFrame."
     End If
+    If Df.RowCount = 0 Then
+        Set BuildMultiSheetReport = New Collection
+        Exit Function
+    End If
 
     Dim splits As Object
     Set splits = Df.SplitBy(GroupColumn)
+    If splits.Count = 0 Then
+        Set BuildMultiSheetReport = New Collection
+        Exit Function
+    End If
 
     Dim uniqueGroups As Variant
     uniqueGroups = splits.Keys

@@ -3756,7 +3756,19 @@ Public Function Describe() As cDataFrame
             q75Val = colObj.Quantile(0.75)
             maxVal = colObj.Max()
 
-            dfDesc.AddColumn CStr(colKey), , Array(cntVal, meanVal, stdVal, CDbl(minVal), q25Val, q50Val, q75Val, CDbl(maxVal))
+            Dim minOut As Variant, maxOut As Variant
+            If IsNumeric(minVal) And Not IsEmpty(minVal) And Not IsNull(minVal) And Not IsError(minVal) Then
+                minOut = CDbl(minVal)
+            Else
+                minOut = Empty
+            End If
+            If IsNumeric(maxVal) And Not IsEmpty(maxVal) And Not IsNull(maxVal) And Not IsError(maxVal) Then
+                maxOut = CDbl(maxVal)
+            Else
+                maxOut = Empty
+            End If
+
+            dfDesc.AddColumn CStr(colKey), , Array(cntVal, meanVal, stdVal, minOut, q25Val, q50Val, q75Val, maxOut)
         End If
     Next colKey
 

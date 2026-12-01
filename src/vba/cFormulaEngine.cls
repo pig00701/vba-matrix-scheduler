@@ -493,6 +493,10 @@ Public Function SetSummaryFormula(ByVal TargetCellOrRow As Variant, _
                                   ByVal AggregationType As String, _
                                   Optional ByVal SourceColKey As Variant = Empty) As cFormulaEngine
     CheckAttached "SetSummaryFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetSummaryFormula = Me
+        Exit Function
+    End If
 
     Dim tColIdx As Long
     tColIdx = ResolveColIndex(TargetColKey)
@@ -1973,12 +1977,18 @@ Public Function EvaluateToDataFrame(ByVal Expression As String, _
                 df.AddColumn ResultColName & "_" & CStr(c)
             Next c
             df.AddRows res
-        Else
+        ElseIf cDim = 1 Then
             df.AddColumn ResultColName
             Dim r As Long
             For r = LBound(res, 1) To UBound(res, 1)
                 df.AddRow res(r, LBound(res, 2))
             Next r
+        Else
+            df.AddColumn ResultColName
+            Dim r1 As Long
+            For r1 = LBound(res, 1) To UBound(res, 1)
+                df.AddRow res(r1)
+            Next r1
         End If
     Else
         df.AddColumn ResultColName
@@ -2472,6 +2482,10 @@ Public Function SetUniqueFormula(ByVal AnchorCellOrColKey As Variant, _
                                  Optional ByVal ByCol As Boolean = False, _
                                  Optional ByVal ExactlyOnce As Boolean = False) As cFormulaEngine
     CheckAttached "SetUniqueFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetUniqueFormula = Me
+        Exit Function
+    End If
     Dim srcRange As String
     srcRange = ResolveSpillRangeArg(SourceColOrRange)
     Dim fmla As String
@@ -2486,6 +2500,10 @@ Public Function SetSortFormula(ByVal AnchorCellOrColKey As Variant, _
                                Optional ByVal SortOrder As Long = 1, _
                                Optional ByVal ByCol As Boolean = False) As cFormulaEngine
     CheckAttached "SetSortFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetSortFormula = Me
+        Exit Function
+    End If
     Dim srcRange As String
     srcRange = ResolveSpillRangeArg(SourceColOrRange)
     Dim fmla As String
@@ -2565,6 +2583,10 @@ Private Function FormatStructuredColumnRef(ByVal ColName As String) As String
 End Function
 
 Private Function ResolveSpillRangeArg(ByVal ColOrRange As Variant) As String
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        ResolveSpillRangeArg = CStr(ColOrRange)
+        Exit Function
+    End If
     Dim firstRow As Long, lastRow As Long
     firstRow = mDataBodyRange.Row
     lastRow = mDataBodyRange.Row + mRowCount - 1

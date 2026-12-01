@@ -5510,6 +5510,56 @@ Private Sub Test_EdgeCaseHardening()
     styHdrErr.CopyStyleFromTable wsD.Range("W2:X3")
     AssertTrue True, "cTableStyler.AutoStyle and CopyStyleFromTable survived #N/A header"
 
+    ' 58.8: 5 edge-case crash fixes (0-match ResolveColIndices, 0-row BuildMultiSheetReport, 1D EvaluateToDataFrame, mixed Min/Max/Describe, 0-row FormulaEngine)
+    ' (a) cTableStyler.SetColumnWidth with 0-match wildcard ("Missing*")
+    styHdrErr.SetColumnWidth "Missing*", 15#
+    AssertTrue True, "cTableStyler.SetColumnWidth 0-match wildcard completed without Error 9"
+
+    ' (b) cReportBuilder.BuildMultiSheetReport on a 0-row cDataFrame
+    Dim dfZeroMulti As New cDataFrame
+    dfZeroMulti.AddColumn "Dept"
+    dfZeroMulti.AddColumn "Val"
+    Dim rbZeroMulti As New cReportBuilder
+    Dim zeroSheets As Collection
+    Set zeroSheets = rbZeroMulti.BuildMultiSheetReport(ThisWorkbook, dfZeroMulti, "Dept")
+    AssertEqual zeroSheets.Count, 0&, "BuildMultiSheetReport on 0-row DataFrame returned empty Collection"
+
+    ' (c) cFormulaEngine.EvaluateToDataFrame with 1D array result ("{1,2,3}")
+    Dim fe1D As New cFormulaEngine
+    fe1D.Attach wsD.Range("T2:U3"), HasHeaders:=True
+    Dim df1D As cDataFrame
+    Set df1D = fe1D.EvaluateToDataFrame("{1,2,3}", "Val")
+    AssertEqual df1D.RowCount, 3&, "EvaluateToDataFrame({1,2,3}) produced 3 rows"
+    AssertEqual CDbl(df1D.Item(1, "Val")), 1#, "EvaluateToDataFrame({1,2,3}) row 1 = 1"
+    AssertEqual CDbl(df1D.Item(3, "Val")), 3#, "EvaluateToDataFrame({1,2,3}) row 3 = 3"
+
+    ' (d) cColumn.Min / Max and cDataFrame.Describe on mixed numeric + "N/A" column
+    Dim colMixMM As New cColumn
+    colMixMM.Name = "Score"
+    colMixMM.Append 10
+    colMixMM.Append "N/A"
+    colMixMM.Append 5
+    colMixMM.Append 25
+    AssertEqual CDbl(colMixMM.Min()), 5#, "cColumn.Min on mixed numeric + N/A = 5"
+    AssertEqual CDbl(colMixMM.Max()), 25#, "cColumn.Max on mixed numeric + N/A = 25"
+    Dim dfMixDesc As New cDataFrame
+    dfMixDesc.AddColumn "Score", , Array(10, "N/A", 5, 25)
+    Dim descMix As cDataFrame
+    Set descMix = dfMixDesc.Describe()
+    AssertEqual CDbl(descMix.Loc("min", "Score")), 5#, "cDataFrame.Describe min on mixed column = 5"
+    AssertEqual CDbl(descMix.Loc("max", "Score")), 25#, "cDataFrame.Describe max on mixed column = 25"
+
+    ' (e) cFormulaEngine SetSummaryFormula / SetUniqueFormula / SetSortFormula on 0-row AttachDataFrame
+    Dim dfZeroFe As New cDataFrame
+    dfZeroFe.AddColumn "Item"
+    dfZeroFe.AddColumn "Amount"
+    Dim feZero As New cFormulaEngine
+    feZero.AttachDataFrame wsD.Range("Z2"), dfZeroFe, HasHeaders:=True
+    feZero.SetSummaryFormula 2, "Amount", "SUM"
+    feZero.SetUniqueFormula "AB2", "Item"
+    feZero.SetSortFormula "AC2", "Amount"
+    AssertTrue True, "cFormulaEngine SetSummary/SetUnique/SetSort on 0-row AttachDataFrame survived without Error 91"
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1

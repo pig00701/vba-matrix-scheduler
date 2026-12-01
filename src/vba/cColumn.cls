@@ -448,15 +448,38 @@ Public Function Min() As Variant
 
     Dim currentMin As Variant
     Dim foundFirst As Boolean
+    Dim hasNumeric As Boolean
     Dim i As Long
 
     For i = 1 To mCount
         If Not IsEmpty(mData(i)) And Not IsNull(mData(i)) And Not IsError(mData(i)) Then
-            If Not foundFirst Then
-                currentMin = mData(i)
-                foundFirst = True
-            ElseIf mData(i) < currentMin Then
-                currentMin = mData(i)
+            If IsNumeric(mData(i)) And VarType(mData(i)) <> vbBoolean Then
+                hasNumeric = True
+                Exit For
+            End If
+        End If
+    Next i
+
+    For i = 1 To mCount
+        If Not IsEmpty(mData(i)) And Not IsNull(mData(i)) And Not IsError(mData(i)) Then
+            If hasNumeric Then
+                If IsNumeric(mData(i)) And VarType(mData(i)) <> vbBoolean Then
+                    If Not foundFirst Then
+                        currentMin = mData(i)
+                        foundFirst = True
+                    ElseIf CDbl(mData(i)) < CDbl(currentMin) Then
+                        currentMin = mData(i)
+                    End If
+                End If
+            Else
+                If Not foundFirst Then
+                    currentMin = mData(i)
+                    foundFirst = True
+                ElseIf VarType(mData(i)) = VarType(currentMin) Then
+                    If mData(i) < currentMin Then currentMin = mData(i)
+                Else
+                    If CStr(mData(i)) < CStr(currentMin) Then currentMin = mData(i)
+                End If
             End If
         End If
     Next i
@@ -476,15 +499,38 @@ Public Function Max() As Variant
 
     Dim currentMax As Variant
     Dim foundFirst As Boolean
+    Dim hasNumeric As Boolean
     Dim i As Long
 
     For i = 1 To mCount
         If Not IsEmpty(mData(i)) And Not IsNull(mData(i)) And Not IsError(mData(i)) Then
-            If Not foundFirst Then
-                currentMax = mData(i)
-                foundFirst = True
-            ElseIf mData(i) > currentMax Then
-                currentMax = mData(i)
+            If IsNumeric(mData(i)) And VarType(mData(i)) <> vbBoolean Then
+                hasNumeric = True
+                Exit For
+            End If
+        End If
+    Next i
+
+    For i = 1 To mCount
+        If Not IsEmpty(mData(i)) And Not IsNull(mData(i)) And Not IsError(mData(i)) Then
+            If hasNumeric Then
+                If IsNumeric(mData(i)) And VarType(mData(i)) <> vbBoolean Then
+                    If Not foundFirst Then
+                        currentMax = mData(i)
+                        foundFirst = True
+                    ElseIf CDbl(mData(i)) > CDbl(currentMax) Then
+                        currentMax = mData(i)
+                    End If
+                End If
+            Else
+                If Not foundFirst Then
+                    currentMax = mData(i)
+                    foundFirst = True
+                ElseIf VarType(mData(i)) = VarType(currentMax) Then
+                    If mData(i) > currentMax Then currentMax = mData(i)
+                Else
+                    If CStr(mData(i)) > CStr(currentMax) Then currentMax = mData(i)
+                End If
             End If
         End If
     Next i

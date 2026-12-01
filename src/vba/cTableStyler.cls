@@ -556,7 +556,7 @@ Public Function FormatColumn(ByVal ColumnKey As Variant, ByVal NumberFormatStrin
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKey)
     If UBound(colIndices) >= LBound(colIndices) Then
         Dim i As Long
@@ -579,7 +579,7 @@ Public Function FormatColumns(ByVal ColumnKeys As Variant, ByVal NumberFormatStr
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeys)
     If UBound(colIndices) >= LBound(colIndices) Then
         Dim i As Long
@@ -603,7 +603,7 @@ Public Function AlignColumn(ByVal ColumnKeyOrPattern As Variant, ByVal Alignment
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) >= LBound(colIndices) Then
         Dim i As Long
@@ -847,7 +847,7 @@ Public Function AddTotalRow(Optional ByVal SumColumns As Variant, _
 
     ' 2. Process SUM / SUBTOTAL(9)
     If Not IsMissing(SumColumns) And Not IsEmpty(SumColumns) Then
-        Dim sumIndices() As Long
+        Dim sumIndices As Variant
         sumIndices = ResolveColIndices(SumColumns)
         If UBound(sumIndices) >= LBound(sumIndices) Then
             For i = LBound(sumIndices) To UBound(sumIndices)
@@ -869,7 +869,7 @@ Public Function AddTotalRow(Optional ByVal SumColumns As Variant, _
 
     ' 3. Process AVERAGE / SUBTOTAL(1)
     If Not IsMissing(AvgColumns) And Not IsEmpty(AvgColumns) Then
-        Dim avgIndices() As Long
+        Dim avgIndices As Variant
         avgIndices = ResolveColIndices(AvgColumns)
         If UBound(avgIndices) >= LBound(avgIndices) Then
             For i = LBound(avgIndices) To UBound(avgIndices)
@@ -891,7 +891,7 @@ Public Function AddTotalRow(Optional ByVal SumColumns As Variant, _
 
     ' 4. Process COUNTA / SUBTOTAL(3)
     If Not IsMissing(CountColumns) And Not IsEmpty(CountColumns) Then
-        Dim cntIndices() As Long
+        Dim cntIndices As Variant
         cntIndices = ResolveColIndices(CountColumns)
         If UBound(cntIndices) >= LBound(cntIndices) Then
             For i = LBound(cntIndices) To UBound(cntIndices)
@@ -963,7 +963,7 @@ Public Function SetColumnWidth(ByVal ColumnKeyOrPattern As Variant, ByVal Width 
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) >= LBound(colIndices) Then
         Dim i As Long
@@ -989,7 +989,7 @@ Public Function SetUniformColumnWidth(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) < LBound(colIndices) Then
         Set SetUniformColumnWidth = Me
@@ -1042,7 +1042,7 @@ Public Function HideColumn(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     Dim i As Long, cIdx As Long
     For i = LBound(colIndices) To UBound(colIndices)
@@ -1253,7 +1253,7 @@ Public Function SetWrapText(ByVal ColumnKeyOrPattern As Variant, Optional ByVal 
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) >= LBound(colIndices) Then
         Dim i As Long
@@ -1295,7 +1295,7 @@ Public Function HighlightValues(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) < LBound(colIndices) Then
         Set HighlightValues = Me
@@ -1344,7 +1344,7 @@ Public Function HighlightCondition(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) < LBound(colIndices) Then
         Set HighlightCondition = Me
@@ -2307,7 +2307,7 @@ Private Function ResolveColIndex(ByVal ColumnKey As Variant) As Long
     End If
 End Function
 
-Private Function ResolveColIndices(ByVal ColumnKeyOrPattern As Variant) As Long()
+Private Function ResolveColIndices(ByVal ColumnKeyOrPattern As Variant) As Variant
     Dim result() As Long
     Dim count As Long
     count = 0
@@ -2315,7 +2315,7 @@ Private Function ResolveColIndices(ByVal ColumnKeyOrPattern As Variant) As Long(
     If IsArray(ColumnKeyOrPattern) Then
         Dim i As Long
         For i = LBound(ColumnKeyOrPattern) To UBound(ColumnKeyOrPattern)
-            Dim subIndices() As Long
+            Dim subIndices As Variant
             subIndices = ResolveColIndices(ColumnKeyOrPattern(i))
             Dim s As Long
             For s = LBound(subIndices) To UBound(subIndices)
@@ -2332,7 +2332,7 @@ Private Function ResolveColIndices(ByVal ColumnKeyOrPattern As Variant) As Long(
             parts = Split(patternStr, ",")
             Dim p As Long
             For p = LBound(parts) To UBound(parts)
-                Dim pIndices() As Long
+                Dim pIndices As Variant
                 pIndices = ResolveColIndices(Trim$(parts(p)))
                 For s = LBound(pIndices) To UBound(pIndices)
                     count = count + 1
@@ -2363,7 +2363,8 @@ Private Function ResolveColIndices(ByVal ColumnKeyOrPattern As Variant) As Long(
     End If
 
     If count = 0 Then
-        ReDim result(0 To -1) ' Empty array
+        ResolveColIndices = Array()
+        Exit Function
     End If
     ResolveColIndices = result
 End Function
@@ -2594,7 +2595,7 @@ Public Function HighlightDuplicates(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim indices() As Long
+    Dim indices As Variant
     indices = ResolveColIndices(ColumnKeyOrPattern)
     Dim i As Long, rng As Object, uv As Object, fmlaStr As String
     For i = LBound(indices) To UBound(indices)
@@ -2620,7 +2621,7 @@ Public Function HighlightBlanks(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim indices() As Long
+    Dim indices As Variant
     indices = ResolveColIndices(ColumnKeyOrPattern)
     Dim i As Long, rng As Object, fc As Object, firstAddr As String
     For i = LBound(indices) To UBound(indices)
@@ -2645,7 +2646,7 @@ Public Function ApplyIconSets(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim indices() As Long
+    Dim indices As Variant
     indices = ResolveColIndices(ColumnKeyOrPattern)
     Dim i As Long, rng As Object, iconCond As Object
     For i = LBound(indices) To UBound(indices)
@@ -3063,7 +3064,7 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
-    Dim colIndices() As Long
+    Dim colIndices As Variant
     colIndices = ResolveColIndices(ColumnKeyOrPattern)
     If UBound(colIndices) < LBound(colIndices) Then
         Set AutoColorTags = Me
