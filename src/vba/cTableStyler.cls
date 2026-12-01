@@ -1215,9 +1215,9 @@ Public Function SetSectionRowHeight(ByVal ColumnKey As Variant, _
     Dim r As Long, rowText As String
     For r = 1 To mRowCount
         If mRowCount = 1 Then
-            rowText = CStr(colVals)
+            rowText = SafeStr(colVals)
         Else
-            rowText = CStr(colVals(r, 1))
+            rowText = SafeStr(colVals(r, 1))
         End If
 
         Dim isMatch As Boolean
@@ -1939,7 +1939,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "FONT"
                 Dim fntName As String
                 fntName = IIf(Len(paramVal) > 0, paramVal, targetVal)
-                If Len(fntName) > 0 Then Me.SetFont fntName, IIf(IsNumeric(opVal), CDbl(opVal), 11#)
+                If Len(fntName) > 0 Then Me.SetFont fntName, ParseDoubleOr(opVal, 11#)
             Case "ZEBRA", "ZEBRASTRIPES"
                 If fillClr >= 0 Then Me.ApplyZebraStripes fillClr Else Me.ApplyZebraStripes
             Case "BORDERS"
@@ -1960,8 +1960,8 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 ApplyBoxBorders mTableRange, boxWt, boxClr
             Case "FREEZE", "FREEZEPANES"
                 Dim frzR As Long, frzC As Long
-                frzR = IIf(IsNumeric(paramVal), CLng(paramVal), 1&)
-                frzC = IIf(IsNumeric(opVal), CLng(opVal), 0&)
+                frzR = ParseLongOr(paramVal, 1&)
+                frzC = ParseLongOr(opVal, 0&)
                 Me.FreezePanes frzR, frzC
             Case "GRIDLINES"
                 Me.SetGridlines ParseStyleBool(paramVal, True)
@@ -1970,7 +1970,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "FORMAT_CURRENCY", "CURRENCY", "MONEY"
                 If Len(targetVal) > 0 Then Me.FormatAsCurrency targetVal, IIf(Len(paramVal) > 0, paramVal, "$")
             Case "FORMAT_PERCENT", "PERCENT", "PCT"
-                If Len(targetVal) > 0 Then Me.FormatAsPercent targetVal, IIf(IsNumeric(paramVal), CLng(paramVal), 1&)
+                If Len(targetVal) > 0 Then Me.FormatAsPercent targetVal, ParseLongOr(paramVal, 1&)
             Case "FORMAT_DATE", "DATE"
                 If Len(targetVal) > 0 Then Me.FormatAsDate targetVal, IIf(Len(paramVal) > 0, paramVal, "yyyy-mm-dd")
             Case "ALIGN", "ALIGNMENT"
@@ -2012,7 +2012,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "HIGHLIGHTDUPLICATES"
                 If Len(targetVal) > 0 Then Me.HighlightDuplicates targetVal, IIf(fillClr >= 0, fillClr, 13551615)
             Case "ICONSET", "ICONSETS"
-                If Len(targetVal) > 0 Then Me.ApplyIconSets targetVal, IIf(IsNumeric(paramVal), CLng(paramVal), 4&)
+                If Len(targetVal) > 0 Then Me.ApplyIconSets targetVal, ParseLongOr(paramVal, 4&)
             Case "COLORSCALE"
                 If Len(targetVal) > 0 Then
                     Me.ApplyColorScale targetVal, fillClr, fontClr
@@ -2035,8 +2035,8 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 End If
             Case "WEEKLYGRID", "WEEKLYCALENDARGRID"
                 Dim daysInM As Long, maxDayC As Long
-                daysInM = IIf(IsNumeric(paramVal), CLng(paramVal), 31&)
-                maxDayC = IIf(IsNumeric(opVal), CLng(opVal), 31&)
+                daysInM = ParseLongOr(paramVal, 31&)
+                maxDayC = ParseLongOr(opVal, 31&)
                 If Len(targetVal) > 0 Then
                     Me.ApplyWeeklyCalendarGrid targetVal, daysInM, maxDayC
                 End If
@@ -2061,11 +2061,11 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                     Me.AddTotalRow
                 End If
             Case "AUTOFIT"
-                Me.AutoFitColumns IIf(IsNumeric(paramVal), CDbl(paramVal), 3#)
+                Me.AutoFitColumns ParseDoubleOr(paramVal, 3#)
             Case "AUTOFITWITHLIMITS"
                 Dim minW As Double, maxW As Double
-                minW = IIf(IsNumeric(paramVal), CDbl(paramVal), 8#)
-                maxW = IIf(IsNumeric(opVal), CDbl(opVal), 45#)
+                minW = ParseDoubleOr(paramVal, 8#)
+                maxW = ParseDoubleOr(opVal, 45#)
                 Me.AutoFitWithLimits minW, maxW
             Case "CONVERTTOTABLE", "LISTOBJECT"
                 Me.ConvertToTable targetVal, IIf(Len(paramVal) > 0, paramVal, "TableStyleMedium2")
@@ -3704,6 +3704,26 @@ Private Function SafeStr(ByVal V As Variant) As String
         SafeStr = ""
     Else
         SafeStr = CStr(V)
+    End If
+End Function
+
+Private Function ParseLongOr(ByVal V As Variant, ByVal DefaultVal As Long) As Long
+    If IsError(V) Or IsNull(V) Or IsEmpty(V) Then
+        ParseLongOr = DefaultVal
+    ElseIf IsNumeric(V) Then
+        ParseLongOr = CLng(V)
+    Else
+        ParseLongOr = DefaultVal
+    End If
+End Function
+
+Private Function ParseDoubleOr(ByVal V As Variant, ByVal DefaultVal As Double) As Double
+    If IsError(V) Or IsNull(V) Or IsEmpty(V) Then
+        ParseDoubleOr = DefaultVal
+    ElseIf IsNumeric(V) Then
+        ParseDoubleOr = CDbl(V)
+    Else
+        ParseDoubleOr = DefaultVal
     End If
 End Function
 

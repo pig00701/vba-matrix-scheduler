@@ -5439,6 +5439,26 @@ Private Sub Test_EdgeCaseHardening()
     If fsoEdge.FolderExists(nestedBase) Then fsoEdge.DeleteFolder nestedBase, True
     On Error GoTo TestFail
 
+    ' 58.6: Blank Param1/Param2 in ApplyStyleFromTable (IIf eager-eval regression) + SetSectionRowHeight with #N/A
+    wsD.Range("Q2:R4").Value = Array("Label", "Rate")
+    wsD.Range("Q3:R3").Value = Array("[SEC]", 0.5)
+    wsD.Range("Q4").Value = CVErr(2042)
+    wsD.Range("R4").Value = 0.8
+    Dim styIIf As New cTableStyler
+    styIIf.AttachRange wsD.Range("Q2:R4"), HasHeaders:=True
+    styIIf.SetSectionRowHeight "Label", "[SEC]*", 25#
+    AssertEqual CLng(wsD.Rows(3).RowHeight), 25&, "SetSectionRowHeight survived #N/A and styled [SEC] row"
+
+    Dim dfBlankParams As New cDataFrame
+    dfBlankParams.AddColumn "RuleType": dfBlankParams.AddColumn "Target": dfBlankParams.AddColumn "Param1": dfBlankParams.AddColumn "Param2"
+    dfBlankParams.AddRow "FONT", "", "Calibri", ""
+    dfBlankParams.AddRow "FORMAT_PERCENT", "Rate", "", ""
+    dfBlankParams.AddRow "ICONSET", "Rate", "", ""
+    dfBlankParams.AddRow "AUTOFIT", "", "", ""
+    dfBlankParams.AddRow "AUTOFITWITHLIMITS", "", "", ""
+    styIIf.ApplyStyleFromTable dfBlankParams
+    AssertEqual wsD.Range("R3").NumberFormat, "0.0%", "ApplyStyleFromTable FORMAT_PERCENT with blank Param1 succeeded"
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1
