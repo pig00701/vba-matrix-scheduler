@@ -117,13 +117,22 @@ Public Function Attach(ByVal TargetRangeOrSheet As Object, _
         End If
 
         ' Index column headers
-        Dim c As Long, hName As String
+        Dim c As Long, hName As String, hVal As Variant
         For c = 1 To mColumnCount
-            hName = Trim$(CStr(mHeaderRange.Cells(1, c).Value2))
-            If Len(hName) = 0 Then hName = Trim$(CStr(mHeaderRange.Cells(1, c).Value))
-            If Len(hName) > 0 Then
-                If Not mColIndexMap.Exists(hName) Then mColIndexMap.Add hName, c
+            hVal = mHeaderRange.Cells(1, c).Value2
+            If IsError(hVal) Or IsNull(hVal) Or IsEmpty(hVal) Then
+                hName = ""
+            Else
+                hName = Trim$(CStr(hVal))
             End If
+            If Len(hName) = 0 Then
+                hVal = mHeaderRange.Cells(1, c).Value
+                If Not IsError(hVal) And Not IsNull(hVal) And Not IsEmpty(hVal) Then
+                    hName = Trim$(CStr(hVal))
+                End If
+            End If
+            If Len(hName) = 0 Then hName = "Col" & CStr(c)
+            If Not mColIndexMap.Exists(hName) Then mColIndexMap.Add hName, c
             ' Index positional column key "C1", "C2"...
             If Not mColIndexMap.Exists("C" & CStr(c)) Then mColIndexMap.Add "C" & CStr(c), c
         Next c
@@ -193,6 +202,20 @@ Public Function AttachDataFrame(ByVal TargetTopLeft As Object, _
     End If
     If Df Is Nothing Then
         Err.Raise 91, "cFormulaEngine.AttachDataFrame", "Df cannot be Nothing."
+    End If
+    If Df.ColumnCount = 0 Then
+        mColIndexMap.RemoveAll
+        mHasHeaders = HasHeaders
+        Set mListObject = Nothing
+        Set mTableRange = Nothing
+        Set mWorksheet = TargetTopLeft.Worksheet
+        Set mTopLeftCell = TargetTopLeft.Cells(1, 1)
+        mColumnCount = 0
+        mRowCount = 0
+        Set mHeaderRange = Nothing
+        Set mDataBodyRange = Nothing
+        Set AttachDataFrame = Me
+        Exit Function
     End If
 
     Dim totalRows As Long

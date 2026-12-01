@@ -2980,11 +2980,11 @@ Public Function AutoStyle(Optional ByVal ThemeName As String = "NAVY", _
     If Not mHeaderRange Is Nothing Then
         Dim hVals As Variant
         If mColumnCount = 1 Then
-            hdrNames(1) = CStr(mHeaderRange.Value2)
+            hdrNames(1) = SafeStr(mHeaderRange.Value2)
         Else
             hVals = mHeaderRange.Value2
             For c = 1 To mColumnCount
-                hdrNames(c) = CStr(hVals(1, c))
+                hdrNames(c) = SafeStr(hVals(1, c))
             Next c
         End If
     End If
@@ -3435,7 +3435,7 @@ Public Function CopyStyleFromTable(ByVal TemplateTableOrRange As Variant, _
     Dim sc As Long, hTxt As String
     If srcHasHdr Then
         For sc = 1 To srcCols
-            hTxt = Trim$(CStr(srcRange.Cells(1, sc).Value2))
+            hTxt = Trim$(SafeStr(srcRange.Cells(1, sc).Value2))
             If Len(hTxt) > 0 And Not srcHdrMap.Exists(hTxt) Then srcHdrMap.Add hTxt, sc
         Next sc
     End If
@@ -3445,7 +3445,7 @@ Public Function CopyStyleFromTable(ByVal TemplateTableOrRange As Variant, _
     For tc = 1 To mColumnCount
         matchCol = 0
         If mHasHeaders And Not mHeaderRange Is Nothing Then
-            tgtHdr = Trim$(CStr(mHeaderRange.Cells(1, tc).Value2))
+            tgtHdr = Trim$(SafeStr(mHeaderRange.Cells(1, tc).Value2))
             If srcHdrMap.Exists(tgtHdr) Then matchCol = CLng(srcHdrMap.Item(tgtHdr))
         End If
         If matchCol = 0 And tc <= srcCols Then matchCol = tc

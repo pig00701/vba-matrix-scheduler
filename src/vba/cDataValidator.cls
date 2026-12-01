@@ -361,7 +361,11 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
 
                     ' Check 5: Whitelist
                     If hasAllowed Then
-                        If Not allowedDict.Exists(CStr(v)) Then
+                        If IsError(v) Then
+                            mIsValid = False
+                            failedRowTracker.Item(r) = True
+                            AddError r, colName, v, "NOT_IN_LIST", "Value '" & SafeStr(v) & "' is not in allowed value list."
+                        ElseIf Not allowedDict.Exists(CStr(v)) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
                             AddError r, colName, v, "NOT_IN_LIST", "Value '" & CStr(v) & "' is not in allowed value list."
@@ -370,7 +374,11 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
 
                     ' Check 6: Like Pattern
                     If Len(likePattern) > 0 Then
-                        If Not (CStr(v) Like likePattern) Then
+                        If IsError(v) Then
+                            mIsValid = False
+                            failedRowTracker.Item(r) = True
+                            AddError r, colName, v, "PATTERN_MISMATCH", "Value '" & SafeStr(v) & "' does not match pattern '" & likePattern & "'."
+                        ElseIf Not (CStr(v) Like likePattern) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
                             AddError r, colName, v, "PATTERN_MISMATCH", "Value '" & CStr(v) & "' does not match pattern '" & likePattern & "'."
@@ -384,7 +392,12 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                         rx.Pattern = CStr(rule.Item("RegexPattern"))
                         rx.IgnoreCase = CBool(rule.Item("RegexIgnoreCase"))
                         rx.Global = False
-                        If Not rx.Test(CStr(v)) Then
+                        If IsError(v) Then
+                            mIsValid = False
+                            failedRowTracker.Item(r) = True
+                            AddError r, colName, v, "REGEX_MISMATCH", _
+                                     "Value '" & SafeStr(v) & "' failed regex '" & rx.Pattern & "'."
+                        ElseIf Not rx.Test(CStr(v)) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
                             AddError r, colName, v, "REGEX_MISMATCH", _
@@ -395,19 +408,26 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                     ' Check 6c: String Length
                     If rule.Exists("MinLen") Then
                         Dim sLen As Long, minL As Long, maxL As Long
-                        sLen = Len(CStr(v))
                         minL = CLng(rule.Item("MinLen"))
                         maxL = CLng(rule.Item("MaxLen"))
-                        If sLen < minL Or (maxL >= 0 And sLen > maxL) Then
+                        If IsError(v) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
                             AddError r, colName, v, "LENGTH_VIOLATION", _
-                                     "Length " & sLen & " outside [" & minL & ", " & maxL & "]."
+                                     "Error value cannot satisfy length [" & minL & ", " & maxL & "]."
+                        Else
+                            sLen = Len(CStr(v))
+                            If sLen < minL Or (maxL >= 0 And sLen > maxL) Then
+                                mIsValid = False
+                                failedRowTracker.Item(r) = True
+                                AddError r, colName, v, "LENGTH_VIOLATION", _
+                                         "Length " & sLen & " outside [" & minL & ", " & maxL & "]."
+                            End If
                         End If
                     End If
 
                     ' Check 7: Uniqueness
-                    If isUnique Then
+                    If isUnique And Not IsError(v) Then
                         Dim sKey As String
                         sKey = CStr(v)
                         If seenValues.Exists(sKey) Then
@@ -441,7 +461,8 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
             For rowI = 1 To TargetDf.RowCount
                 lVal = lCol.Item(rowI)
                 rVal = rCol.Item(rowI)
-                If Not IsEmpty(lVal) And Not IsNull(lVal) And Not IsEmpty(rVal) And Not IsNull(rVal) Then
+                If Not IsEmpty(lVal) And Not IsNull(lVal) And Not IsError(lVal) And _
+                   Not IsEmpty(rVal) And Not IsNull(rVal) And Not IsError(rVal) Then
                     crPass = True
                     Select Case opStr
                         Case "=", "==": crPass = (lVal = rVal)
@@ -455,7 +476,11 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                         mIsValid = False
                         failedRowTracker.Item(rowI) = True
                         Dim crMsg As String
-                        crMsg = IIf(Len(descStr) > 0, descStr, lName & " (" & CStr(lVal) & ") " & opStr & " " & rName & " (" & CStr(rVal) & ") failed.")
+                        If Len(descStr) > 0 Then
+                            crMsg = descStr
+                        Else
+                            crMsg = lName & " (" & SafeStr(lVal) & ") " & opStr & " " & rName & " (" & SafeStr(rVal) & ") failed."
+                        End If
                         AddError rowI, lName, lVal, "CROSS_COLUMN_RULE", crMsg
                     End If
                 End If
@@ -816,5 +841,13 @@ Private Function ParseRuleBool(ByVal Val As Variant, Optional ByVal DefaultVal A
         ParseRuleBool = False
     Else
         ParseRuleBool = DefaultVal
+    End If
+End Function
+
+Private Function SafeStr(ByVal V As Variant) As String
+    If IsEmpty(V) Or IsNull(V) Or IsError(V) Then
+        SafeStr = ""
+    Else
+        SafeStr = CStr(V)
     End If
 End Function

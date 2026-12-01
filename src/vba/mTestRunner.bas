@@ -5459,6 +5459,57 @@ Private Sub Test_EdgeCaseHardening()
     styIIf.ApplyStyleFromTable dfBlankParams
     AssertEqual wsD.Range("R3").NumberFormat, "0.0%", "ApplyStyleFromTable FORMAT_PERCENT with blank Param1 succeeded"
 
+    ' 58.7: CVErr(#N/A) and 0-column hardening across Validator, Column, FormulaEngine, TableStyler
+    ' (a) cDataValidator.Validate with CVErr(2042) in whitelist, Like, Regex, MinLen, Unique, and Cross-Column rules
+    Dim dfValErr As New cDataFrame
+    dfValErr.AddColumn "Code": dfValErr.AddColumn "A": dfValErr.AddColumn "B"
+    dfValErr.AddRow CVErr(2042), CVErr(2042), 10
+    dfValErr.AddRow "A1", 5, 10
+    Dim valErr As New cDataValidator
+    valErr.AddRule "Code", AllowedValues:=Array("A1", "A2"), LikePattern:="A*", IsUnique:=True
+    valErr.AddRegex "Code", "^A\d+$"
+    valErr.AddStringLength "Code", 2, 4
+    valErr.AddCrossColumnRule "A", ">=", "B"
+    Dim valOk As Boolean
+    valOk = valErr.Validate(dfValErr)
+    AssertTrue Not valOk, "cDataValidator.Validate failed cleanly on CVErr(2042) without Type Mismatch"
+    AssertTrue valErr.Errors.RowCount >= 4, "cDataValidator.Validate recorded CVErr rule failures + cross-col failure"
+
+    ' (b) cColumn.Find and cColumn.ToStringArray with CVErr(2042) and Null
+    Dim colErr As New cColumn
+    colErr.Name = "Mixed"
+    colErr.Append CVErr(2042)
+    colErr.Append Null
+    colErr.Append "Target"
+    AssertEqual colErr.Find("Target"), 3&, "cColumn.Find skipped CVErr and Null to find Target"
+    AssertEqual colErr.Find(CVErr(2042)), 1&, "cColumn.Find matched CVErr(2042)"
+    Dim sArr() As String
+    sArr = colErr.ToStringArray()
+    AssertEqual sArr(1), "", "cColumn.ToStringArray converted CVErr(2042) to empty string"
+    AssertEqual sArr(2), "", "cColumn.ToStringArray converted Null to empty string"
+    AssertEqual sArr(3), "Target", "cColumn.ToStringArray preserved normal string"
+
+    ' (c) cFormulaEngine.Attach with #N/A header and AttachDataFrame with 0-column cDataFrame
+    wsD.Range("T2").Value = CVErr(2042)
+    wsD.Range("U2").Value = "Qty"
+    wsD.Range("T3:U3").Value = Array(1, 2)
+    Dim feErr As New cFormulaEngine
+    feErr.Attach wsD.Range("T2:U3"), HasHeaders:=True
+    AssertTrue feErr.ColumnCount = 2, "cFormulaEngine.Attach survived #N/A header"
+    Dim dfEmptyCols As New cDataFrame
+    feErr.AttachDataFrame wsD.Range("T5"), dfEmptyCols, HasHeaders:=True
+    AssertEqual feErr.ColumnCount, 0&, "cFormulaEngine.AttachDataFrame handled 0-column DataFrame safely"
+
+    ' (d) cTableStyler.AutoStyle and CopyStyleFromTable with #N/A header
+    wsD.Range("W2").Value = CVErr(2042)
+    wsD.Range("X2").Value = "Amount"
+    wsD.Range("W3:X3").Value = Array("Item1", 100)
+    Dim styHdrErr As New cTableStyler
+    styHdrErr.AttachRange wsD.Range("W2:X3"), HasHeaders:=True
+    styHdrErr.AutoStyle
+    styHdrErr.CopyStyleFromTable wsD.Range("W2:X3")
+    AssertTrue True, "cTableStyler.AutoStyle and CopyStyleFromTable survived #N/A header"
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1

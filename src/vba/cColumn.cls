@@ -279,9 +279,11 @@ Public Function Find(ByVal Value As Variant, Optional ByVal StartIndex As Long =
                 Exit Function
             End If
         Else
-            If StrComp(CStr(mData(i)), CStr(Value), vbTextCompare) = 0 Then
-                Find = i
-                Exit Function
+            If Not IsError(mData(i)) And Not IsNull(mData(i)) And Not IsEmpty(mData(i)) Then
+                If StrComp(CStr(mData(i)), CStr(Value), vbTextCompare) = 0 Then
+                    Find = i
+                    Exit Function
+                End If
             End If
         End If
     Next i
@@ -359,7 +361,11 @@ Public Function ToStringArray() As String()
     ReDim res(1 To mCount)
     Dim i As Long
     For i = 1 To mCount
-        res(i) = CStr(mData(i))
+        If IsError(mData(i)) Or IsNull(mData(i)) Or IsEmpty(mData(i)) Then
+            res(i) = ""
+        Else
+            res(i) = CStr(mData(i))
+        End If
     Next i
     ToStringArray = res
 End Function
