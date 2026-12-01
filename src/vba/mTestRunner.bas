@@ -5627,6 +5627,58 @@ Private Sub Test_EdgeCaseHardening()
     dfVData.AddColumn "Score", , Array(50#)
     AssertTrue dvRules.Validate(dfVData), "AddRulesFromTable with Date and invalid N/A MinVal/MaxVal validated without Error 13"
 
+    ' 58.10 Edge-case crash hardening (ToSparseMatrixRange Total collision, RollingMin/Max mixed, Corr Column collision, Eval >64 depth, ApplyWeeklyCalendarGrid OOB)
+    ' (a) ToSparseMatrixRange when category value "Total" exists in ColKeyCol
+    Dim dfSparseTot As New cDataFrame
+    dfSparseTot.AddColumn "Dept", , Array("Sales", "Sales")
+    dfSparseTot.AddColumn "Cat", , Array("Total", "Other")
+    dfSparseTot.AddColumn "Amt", , Array(100#, 25#)
+    Dim dfSparseRes As cDataFrame
+    Set dfSparseRes = dfSparseTot.ToSparseMatrixRange(wsD.Range("AJ1"), "Dept", "Cat", "Amt", "SUM", 0#, "NONE", True, True, False)
+    AssertEqual dfSparseRes.RowCount, 2&, "ToSparseMatrixRange with Total category returned Me cleanly"
+    AssertEqual CDbl(wsD.Range("AM2").Value), 125#, "ToSparseMatrixRange row total computed despite Total category"
+
+    ' (b) RollingMin & RollingMax on mixed numeric + non-numeric string column (no Error 13)
+    Dim colMixRoll As New cColumn
+    colMixRoll.Name = "MixRoll"
+    colMixRoll.LoadFromArray Array(10#, "N/A", 5#, "bad", 20#)
+    Dim colRMin As cColumn, colRMax As cColumn
+    Set colRMin = colMixRoll.RollingMin(3)
+    Set colRMax = colMixRoll.RollingMax(3)
+    AssertEqual CDbl(colRMin.Item(3)), 5#, "RollingMin(3) on (10, N/A, 5) = 5 without Error 13"
+    AssertEqual CDbl(colRMax.Item(3)), 10#, "RollingMax(3) on (10, N/A, 5) = 10 without Error 13"
+    AssertEqual CDbl(colRMin.Item(5)), 5#, "RollingMin(3) on (5, bad, 20) = 5 without Error 13"
+    AssertEqual CDbl(colRMax.Item(5)), 20#, "RollingMax(3) on (5, bad, 20) = 20 without Error 13"
+
+    ' (c) cDataFrame.Corr when DataFrame has a numeric column named "Column"
+    Dim dfCorrCol As New cDataFrame
+    dfCorrCol.AddColumn "Column", , Array(1#, 2#, 3#, 4#)
+    dfCorrCol.AddColumn "MetricB", , Array(2#, 4#, 6#, 8#)
+    Dim dfCorrRes As cDataFrame
+    Set dfCorrRes = dfCorrCol.Corr()
+    AssertEqual dfCorrRes.RowCount, 2&, "Corr with numeric column named Column produced 2 rows"
+    AssertEqual dfCorrRes.ColumnCount, 3&, "Corr with numeric column named Column produced 3 columns"
+
+    ' (d) cDataFrame.Eval with >70 nested right-associative operands
+    Dim dfEvalDeep As New cDataFrame
+    dfEvalDeep.AddColumn "c1", , Array(1#, 2#)
+    Dim deepExpr As String, dIdx As Long
+    deepExpr = "c1"
+    For dIdx = 1 To 72
+        deepExpr = "c1 + (" & deepExpr & ")"
+    Next dIdx
+    Dim colEvalRes As cColumn
+    Set colEvalRes = dfEvalDeep.Eval(deepExpr)
+    AssertEqual CDbl(colEvalRes.Item(1)), 73#, "Eval with 73 nested right-associative operands row 1 = 73"
+    AssertEqual CDbl(colEvalRes.Item(2)), 146#, "Eval with 73 nested right-associative operands row 2 = 146"
+
+    ' (e) cTableStyler.ApplyWeeklyCalendarGrid with out-of-bounds FirstDayColKey <= 0
+    wsD.Range("AO1:AP2").Value = Array(Array("A", "B"), Array(1, 2))
+    Dim stylerOob As New cTableStyler
+    stylerOob.AttachRange wsD.Range("AO1:AP2"), HasHeaders:=True
+    stylerOob.ApplyWeeklyCalendarGrid 0, 30
+    AssertTrue True, "ApplyWeeklyCalendarGrid(0, 30) returned safely without Error 1004"
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1

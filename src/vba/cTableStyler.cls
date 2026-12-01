@@ -1615,8 +1615,16 @@ Public Function ApplyWeeklyCalendarGrid(ByVal FirstDayColKey As Variant, _
 
     Dim firstDayIdx As Long, lastActiveDayIdx As Long
     firstDayIdx = ResolveColIndex(FirstDayColKey)
+    If firstDayIdx < 1 Or firstDayIdx > mColumnCount Then
+        Set ApplyWeeklyCalendarGrid = Me
+        Exit Function
+    End If
     lastActiveDayIdx = firstDayIdx + DaysInMonth - 1
     If lastActiveDayIdx > mColumnCount Then lastActiveDayIdx = mColumnCount
+    If lastActiveDayIdx < firstDayIdx Then
+        Set ApplyWeeklyCalendarGrid = Me
+        Exit Function
+    End If
 
     Dim pureRows As Long
     pureRows = PureDataRowCount()

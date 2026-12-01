@@ -3851,7 +3851,7 @@ Public Function Corr() As cDataFrame
             End If
         Next rIdx
 
-        dfCorr.AddColumn colNames(cIdx), , colVals
+        dfCorr.AddColumn colNames(cIdx), , colVals, AutoRename:=True
     Next cIdx
 
     dfCorr.SetIndex "Column"
@@ -4064,9 +4064,14 @@ Public Function Eval(ByVal Expression As String, Optional ByVal ResultColName As
     Loop
 
     ' 3. Evaluate RPN Stack on Vectorized Columns / Numeric Scalars (Typed Stack)
-    Dim stackObj(0 To 64) As cColumn
-    Dim stackNum(0 To 64) As Double
-    Dim stackIsObj(0 To 64) As Boolean
+    Dim stackCap As Long
+    stackCap = 64
+    Dim stackObj() As cColumn
+    Dim stackNum() As Double
+    Dim stackIsObj() As Boolean
+    ReDim stackObj(0 To stackCap)
+    ReDim stackNum(0 To stackCap)
+    ReDim stackIsObj(0 To stackCap)
     Dim stackTop As Long
     stackTop = 0
 
@@ -4143,6 +4148,12 @@ Public Function Eval(ByVal Expression As String, Optional ByVal ResultColName As
             End If
         Else
             ' Operand: column or number
+            If stackTop >= stackCap Then
+                stackCap = stackCap * 2
+                ReDim Preserve stackObj(0 To stackCap)
+                ReDim Preserve stackNum(0 To stackCap)
+                ReDim Preserve stackIsObj(0 To stackCap)
+            End If
             If Me.HasColumn(tStr) Then
                 stackTop = stackTop + 1
                 Set stackObj(stackTop) = Me.Column(tStr)
@@ -7385,7 +7396,7 @@ Public Function ToSparseMatrixRange(ByVal TargetAnchorCell As Object, _
     ' 2. If row totals or col totals requested, append them
     If IncludeRowTotals And pDf.ColumnCount > 1 Then
         Dim totalCol As cColumn
-        Set totalCol = pDf.AddColumn("Total")
+        Set totalCol = pDf.AddColumn("Total", AutoRename:=True)
         Dim r As Long, c As Long
         Dim rSum As Double, cellV As Variant
         For r = 1 To pDf.RowCount

@@ -988,28 +988,17 @@ Public Function RollingMin(ByVal WindowSize As Long, Optional ByVal ResultName A
     End If
 
     res.EnsureCapacity mCount
-    Dim i As Long, startIdx As Long, j As Long
-    Dim minVal As Variant, v As Variant, found As Boolean
+    Dim i As Long, startIdx As Long
+    Dim extVal As Variant, found As Boolean
 
     For i = 1 To mCount
         If i < WindowSize Then
             res.Append CVErr(2042)
         Else
-            found = False
             startIdx = i - WindowSize + 1
-            For j = startIdx To i
-                v = mData(j)
-                If Not IsEmpty(v) And Not IsNull(v) And Not IsError(v) Then
-                    If Not found Then
-                        minVal = v
-                        found = True
-                    ElseIf v < minVal Then
-                        minVal = v
-                    End If
-                End If
-            Next j
+            extVal = WindowExtreme(startIdx, i, False, found)
             If found Then
-                res.Append minVal
+                res.Append extVal
             Else
                 res.Append CVErr(2042)
             End If
@@ -1038,28 +1027,17 @@ Public Function RollingMax(ByVal WindowSize As Long, Optional ByVal ResultName A
     End If
 
     res.EnsureCapacity mCount
-    Dim i As Long, startIdx As Long, j As Long
-    Dim maxVal As Variant, v As Variant, found As Boolean
+    Dim i As Long, startIdx As Long
+    Dim extVal As Variant, found As Boolean
 
     For i = 1 To mCount
         If i < WindowSize Then
             res.Append CVErr(2042)
         Else
-            found = False
             startIdx = i - WindowSize + 1
-            For j = startIdx To i
-                v = mData(j)
-                If Not IsEmpty(v) And Not IsNull(v) And Not IsError(v) Then
-                    If Not found Then
-                        maxVal = v
-                        found = True
-                    ElseIf v > maxVal Then
-                        maxVal = v
-                    End If
-                End If
-            Next j
+            extVal = WindowExtreme(startIdx, i, True, found)
             If found Then
-                res.Append maxVal
+                res.Append extVal
             Else
                 res.Append CVErr(2042)
             End If
@@ -1067,6 +1045,60 @@ Public Function RollingMax(ByVal WindowSize As Long, Optional ByVal ResultName A
     Next i
 
     Set RollingMax = res
+End Function
+
+' Type-safe window min/max helper (prefers numeric values when present to avoid Error 13 on mixed strings)
+Private Function WindowExtreme(ByVal StartIdx As Long, ByVal EndIdx As Long, ByVal FindMax As Boolean, ByRef OutFound As Boolean) As Variant
+    Dim j As Long, v As Variant
+    Dim hasNumeric As Boolean, curVal As Variant
+    OutFound = False
+
+    For j = StartIdx To EndIdx
+        v = mData(j)
+        If Not IsEmpty(v) And Not IsNull(v) And Not IsError(v) Then
+            If IsNumeric(v) And VarType(v) <> vbBoolean Then
+                hasNumeric = True
+                Exit For
+            End If
+        End If
+    Next j
+
+    For j = StartIdx To EndIdx
+        v = mData(j)
+        If Not IsEmpty(v) And Not IsNull(v) And Not IsError(v) Then
+            If hasNumeric Then
+                If IsNumeric(v) And VarType(v) <> vbBoolean Then
+                    If Not OutFound Then
+                        curVal = v
+                        OutFound = True
+                    ElseIf FindMax Then
+                        If CDbl(v) > CDbl(curVal) Then curVal = v
+                    Else
+                        If CDbl(v) < CDbl(curVal) Then curVal = v
+                    End If
+                End If
+            Else
+                If Not OutFound Then
+                    curVal = v
+                    OutFound = True
+                ElseIf VarType(v) = VarType(curVal) Then
+                    If FindMax Then
+                        If v > curVal Then curVal = v
+                    Else
+                        If v < curVal Then curVal = v
+                    End If
+                Else
+                    If FindMax Then
+                        If CStr(v) > CStr(curVal) Then curVal = v
+                    Else
+                        If CStr(v) < CStr(curVal) Then curVal = v
+                    End If
+                End If
+            End If
+        End If
+    Next j
+
+    WindowExtreme = curVal
 End Function
 
 ' Replaces Empty, Null, Error (and optionally blank strings) in-place with FillValue in O(N)
