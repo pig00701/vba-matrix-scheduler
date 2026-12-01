@@ -1185,7 +1185,8 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
                                Optional ByVal FilePrefix As String = "Report_", _
                                Optional ByVal ThemeName As String = "NAVY", _
                                Optional ByVal Orientation As Long = 2, _
-                               Optional ByVal TitlePrefix As String = "") As cDataFrame
+                               Optional ByVal TitlePrefix As String = "", _
+                               Optional ByVal Report As cRunReport = Nothing) As cDataFrame
     If SourceDf Is Nothing Then
         Err.Raise 91, SRC & ".ExportSplitPDF", "SourceDf cannot be Nothing."
     End If
@@ -1212,6 +1213,10 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
     Dim groupsDict As Object
     Set groupsDict = SourceDf.SplitBy(SplitColumnKey)
 
+    If groupsDict.Count = 0 Then
+        If Not Report Is Nothing Then Report.AddWarning mSafeGuard.SafeStr(SplitColumnKey), "No groups found to export."
+    End If
+
     Dim outDf As New cDataFrame
     outDf.AddColumn "GroupKey"
     outDf.AddColumn "RowCount"
@@ -1230,12 +1235,17 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
     Set usedPaths = CreateObject("Scripting.Dictionary")
     usedPaths.CompareMode = vbTextCompare
 
-    Dim grpKey As Variant, subDf As cDataFrame, wsTmp As Object
+    Dim grpKey As Variant, subDf As cDataFrame, wsTmp As Object, grpLabel As String
     Dim safeKey As String, baseToken As String, pdfPath As String, startRow As Long, dupIdx As Long
     Dim sty As cTableStyler, ps As Object
     For Each grpKey In groupsDict.Keys
         Set subDf = groupsDict.Item(grpKey)
-        baseToken = SanitizePdfFileToken(CStr(grpKey))
+        grpLabel = mSafeGuard.SafeStr(grpKey)
+        If subDf.RowCount = 0 Then
+            If Not Report Is Nothing Then Report.AddWarning grpLabel, "Empty group skipped."
+            GoTo NextPdfGroup
+        End If
+        baseToken = SanitizePdfFileToken(grpLabel)
         safeKey = baseToken
         pdfPath = cleanFolder & "\" & FilePrefix & safeKey & ".pdf"
         dupIdx = 2
@@ -1249,7 +1259,7 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
         Set wsTmp = targetWb.Worksheets.Add(After:=targetWb.Worksheets(targetWb.Worksheets.Count))
         startRow = 1
         If Len(Trim$(TitlePrefix)) > 0 Then
-            wsTmp.Range("A1").Value = Trim$(TitlePrefix) & " - " & CStr(grpKey)
+            wsTmp.Range("A1").Value = Trim$(TitlePrefix) & " - " & grpLabel
             wsTmp.Range("A1").Font.Bold = True
             wsTmp.Range("A1").Font.Size = 14
             startRow = 3
@@ -1270,13 +1280,20 @@ Public Function ExportSplitPDF(ByVal SourceDf As cDataFrame, _
         End If
         wsTmp.ExportAsFixedFormat Type:=0, Filename:=pdfPath, Quality:=0, _
                                   IncludeDocProperties:=True, IgnorePrintAreas:=False, OpenAfterPublish:=False
-        Dim expErr As Long
+        Dim expErr As Long, expErrMsg As String
         expErr = Err.Number
+        expErrMsg = Err.Description
         Err.Clear
         wsTmp.Delete
         On Error GoTo 0
 
-        outDf.AddRow CStr(grpKey), subDf.RowCount, pdfPath, IIf(expErr = 0, "OK", "FAIL:" & CStr(expErr))
+        If expErr = 0 Then
+            If Not Report Is Nothing Then Report.RecordSuccess grpLabel, pdfPath
+        Else
+            If Not Report Is Nothing Then Report.AddError grpLabel, expErr, "ExportAsFixedFormat failed: " & expErrMsg
+        End If
+        outDf.AddRow grpLabel, subDf.RowCount, pdfPath, IIf(expErr = 0, "OK", "FAIL:" & CStr(expErr))
+NextPdfGroup:
     Next grpKey
 
     appObj.DisplayAlerts = prevAlerts

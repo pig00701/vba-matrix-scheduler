@@ -1215,9 +1215,9 @@ Public Function SetSectionRowHeight(ByVal ColumnKey As Variant, _
     Dim r As Long, rowText As String
     For r = 1 To mRowCount
         If mRowCount = 1 Then
-            rowText = SafeStr(colVals)
+            rowText = mSafeGuard.SafeStr(colVals)
         Else
-            rowText = SafeStr(colVals(r, 1))
+            rowText = mSafeGuard.SafeStr(colVals(r, 1))
         End If
 
         Dim isMatch As Boolean
@@ -1885,19 +1885,19 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
 
         ' Filter by Scope if specified (supports comma-separated lists and wildcards)
         If Len(scopeCol) > 0 And Len(Trim$(TargetScope)) > 0 Then
-            If Not ScopeMatchesTarget(SafeStr(cfgDf.Item(r, scopeCol)), TargetScope) Then
+            If Not ScopeMatchesTarget(mSafeGuard.SafeStr(cfgDf.Item(r, scopeCol)), TargetScope) Then
                 GoTo NextStyleRow
             End If
         End If
 
         Dim ruleType As String
-        ruleType = UCase$(Trim$(SafeStr(cfgDf.Item(r, ruleCol))))
+        ruleType = UCase$(Trim$(mSafeGuard.SafeStr(cfgDf.Item(r, ruleCol))))
         If Len(ruleType) = 0 Then GoTo NextStyleRow
 
         Dim targetVal As String, paramVal As String, opVal As String
-        If Len(targetCol) > 0 Then targetVal = Trim$(SafeStr(cfgDf.Item(r, targetCol))) Else targetVal = ""
-        If Len(valCol) > 0 Then paramVal = Trim$(SafeStr(cfgDf.Item(r, valCol))) Else paramVal = ""
-        If Len(opCol) > 0 Then opVal = Trim$(SafeStr(cfgDf.Item(r, opCol))) Else opVal = ""
+        If Len(targetCol) > 0 Then targetVal = Trim$(mSafeGuard.SafeStr(cfgDf.Item(r, targetCol))) Else targetVal = ""
+        If Len(valCol) > 0 Then paramVal = Trim$(mSafeGuard.SafeStr(cfgDf.Item(r, valCol))) Else paramVal = ""
+        If Len(opCol) > 0 Then opVal = Trim$(mSafeGuard.SafeStr(cfgDf.Item(r, opCol))) Else opVal = ""
 
         If Not paramDict Is Nothing Then
             targetVal = SubstituteStyleParams(targetVal, paramDict)
@@ -1939,7 +1939,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "FONT"
                 Dim fntName As String
                 fntName = IIf(Len(paramVal) > 0, paramVal, targetVal)
-                If Len(fntName) > 0 Then Me.SetFont fntName, ParseDoubleOr(opVal, 11#)
+                If Len(fntName) > 0 Then Me.SetFont fntName, mSafeGuard.SafeDbl(opVal, 11#)
             Case "ZEBRA", "ZEBRASTRIPES"
                 If fillClr >= 0 Then Me.ApplyZebraStripes fillClr Else Me.ApplyZebraStripes
             Case "BORDERS"
@@ -1960,8 +1960,8 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 ApplyBoxBorders mTableRange, boxWt, boxClr
             Case "FREEZE", "FREEZEPANES"
                 Dim frzR As Long, frzC As Long
-                frzR = ParseLongOr(paramVal, 1&)
-                frzC = ParseLongOr(opVal, 0&)
+                frzR = mSafeGuard.SafeLng(paramVal, 1&)
+                frzC = mSafeGuard.SafeLng(opVal, 0&)
                 Me.FreezePanes frzR, frzC
             Case "GRIDLINES"
                 Me.SetGridlines ParseStyleBool(paramVal, True)
@@ -1970,7 +1970,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "FORMAT_CURRENCY", "CURRENCY", "MONEY"
                 If Len(targetVal) > 0 Then Me.FormatAsCurrency targetVal, IIf(Len(paramVal) > 0, paramVal, "$")
             Case "FORMAT_PERCENT", "PERCENT", "PCT"
-                If Len(targetVal) > 0 Then Me.FormatAsPercent targetVal, ParseLongOr(paramVal, 1&)
+                If Len(targetVal) > 0 Then Me.FormatAsPercent targetVal, mSafeGuard.SafeLng(paramVal, 1&)
             Case "FORMAT_DATE", "DATE"
                 If Len(targetVal) > 0 Then Me.FormatAsDate targetVal, IIf(Len(paramVal) > 0, paramVal, "yyyy-mm-dd")
             Case "ALIGN", "ALIGNMENT"
@@ -2012,7 +2012,7 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
             Case "HIGHLIGHTDUPLICATES"
                 If Len(targetVal) > 0 Then Me.HighlightDuplicates targetVal, IIf(fillClr >= 0, fillClr, 13551615)
             Case "ICONSET", "ICONSETS"
-                If Len(targetVal) > 0 Then Me.ApplyIconSets targetVal, ParseLongOr(paramVal, 4&)
+                If Len(targetVal) > 0 Then Me.ApplyIconSets targetVal, mSafeGuard.SafeLng(paramVal, 4&)
             Case "COLORSCALE"
                 If Len(targetVal) > 0 Then
                     Me.ApplyColorScale targetVal, fillClr, fontClr
@@ -2035,8 +2035,8 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                 End If
             Case "WEEKLYGRID", "WEEKLYCALENDARGRID"
                 Dim daysInM As Long, maxDayC As Long
-                daysInM = ParseLongOr(paramVal, 31&)
-                maxDayC = ParseLongOr(opVal, 31&)
+                daysInM = mSafeGuard.SafeLng(paramVal, 31&)
+                maxDayC = mSafeGuard.SafeLng(opVal, 31&)
                 If Len(targetVal) > 0 Then
                     Me.ApplyWeeklyCalendarGrid targetVal, daysInM, maxDayC
                 End If
@@ -2061,11 +2061,11 @@ Public Function ApplyStyleFromTable(ByVal StyleTableOrDf As Variant, _
                     Me.AddTotalRow
                 End If
             Case "AUTOFIT"
-                Me.AutoFitColumns ParseDoubleOr(paramVal, 3#)
+                Me.AutoFitColumns mSafeGuard.SafeDbl(paramVal, 3#)
             Case "AUTOFITWITHLIMITS"
                 Dim minW As Double, maxW As Double
-                minW = ParseDoubleOr(paramVal, 8#)
-                maxW = ParseDoubleOr(opVal, 45#)
+                minW = mSafeGuard.SafeDbl(paramVal, 8#)
+                maxW = mSafeGuard.SafeDbl(opVal, 45#)
                 Me.AutoFitWithLimits minW, maxW
             Case "CONVERTTOTABLE", "LISTOBJECT"
                 Me.ConvertToTable targetVal, IIf(Len(paramVal) > 0, paramVal, "TableStyleMedium2")
@@ -2895,7 +2895,7 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
     Dim r As Long, st As String, chgStr As String
     Dim chgParts As Variant, pIdx As Long, colName As String, targetColIdx As Long
     For r = 1 To mRowCount
-        st = UCase$(Trim$(SafeStr(bodyVals(r, statusColIdx))))
+        st = UCase$(Trim$(mSafeGuard.SafeStr(bodyVals(r, statusColIdx))))
         Select Case st
             Case "ADDED"
                 AppendUnionAndFlush appObj, uAdd, cAdd, mDataBodyRange.Rows(r), clrAdd, False
@@ -2904,7 +2904,7 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
             Case "MODIFIED"
                 AppendUnionAndFlush appObj, uModRow, cModRow, mDataBodyRange.Rows(r), clrModRow, False
                 If changedColIdx >= 1 And changedColIdx <= mColumnCount Then
-                    chgStr = Trim$(SafeStr(bodyVals(r, changedColIdx)))
+                    chgStr = Trim$(mSafeGuard.SafeStr(bodyVals(r, changedColIdx)))
                     If Len(chgStr) > 0 Then
                         chgParts = Split(chgStr, ",")
                         For pIdx = LBound(chgParts) To UBound(chgParts)
@@ -2981,11 +2981,11 @@ Public Function AutoStyle(Optional ByVal ThemeName As String = "NAVY", _
     If Not mHeaderRange Is Nothing Then
         Dim hVals As Variant
         If mColumnCount = 1 Then
-            hdrNames(1) = SafeStr(mHeaderRange.Value2)
+            hdrNames(1) = mSafeGuard.SafeStr(mHeaderRange.Value2)
         Else
             hVals = mHeaderRange.Value2
             For c = 1 To mColumnCount
-                hdrNames(c) = SafeStr(hVals(1, c))
+                hdrNames(c) = mSafeGuard.SafeStr(hVals(1, c))
             Next c
         End If
     End If
@@ -3044,7 +3044,7 @@ Public Function AutoStyle(Optional ByVal ThemeName As String = "NAVY", _
     ' Auto-detect Total / Summary last row
     If mRowCount >= 2 Then
         Dim lastFirst As String
-        lastFirst = UCase$(Trim$(SafeStr(bodyVals(mRowCount, 1))))
+        lastFirst = UCase$(Trim$(mSafeGuard.SafeStr(bodyVals(mRowCount, 1))))
         If Left$(lastFirst, 5) = "TOTAL" Or Left$(lastFirst, 11) = "GRAND TOTAL" Or Left$(lastFirst, 7) = "SUMMARY" Then
             Me.HighlightTotalRow TopBorder:=True, DoubleBottomBorder:=True
         End If
@@ -3110,7 +3110,7 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
         If cIdx >= 1 And cIdx <= mColumnCount Then
             For r = 1 To mRowCount
                 If Not IsEmpty(bodyVals(r, cIdx)) And Not IsNull(bodyVals(r, cIdx)) And Not IsError(bodyVals(r, cIdx)) Then
-                    keyStr = Trim$(SafeStr(bodyVals(r, cIdx)))
+                    keyStr = Trim$(mSafeGuard.SafeStr(bodyVals(r, cIdx)))
                     If Len(keyStr) > 0 Then
                         If tagMap.Exists(keyStr) Then
                             pSlot = CLng(tagMap.Item(keyStr))
@@ -3436,7 +3436,7 @@ Public Function CopyStyleFromTable(ByVal TemplateTableOrRange As Variant, _
     Dim sc As Long, hTxt As String
     If srcHasHdr Then
         For sc = 1 To srcCols
-            hTxt = Trim$(SafeStr(srcRange.Cells(1, sc).Value2))
+            hTxt = Trim$(mSafeGuard.SafeStr(srcRange.Cells(1, sc).Value2))
             If Len(hTxt) > 0 And Not srcHdrMap.Exists(hTxt) Then srcHdrMap.Add hTxt, sc
         Next sc
     End If
@@ -3446,7 +3446,7 @@ Public Function CopyStyleFromTable(ByVal TemplateTableOrRange As Variant, _
     For tc = 1 To mColumnCount
         matchCol = 0
         If mHasHeaders And Not mHeaderRange Is Nothing Then
-            tgtHdr = Trim$(SafeStr(mHeaderRange.Cells(1, tc).Value2))
+            tgtHdr = Trim$(mSafeGuard.SafeStr(mHeaderRange.Cells(1, tc).Value2))
             If srcHdrMap.Exists(tgtHdr) Then matchCol = CLng(srcHdrMap.Item(tgtHdr))
         End If
         If matchCol = 0 And tc <= srcCols Then matchCol = tc
@@ -3540,7 +3540,8 @@ End Function
 ' based on TargetTable/Scope wildcard patterns. Returns the number of styled tables.
 Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
                                           Optional ByVal SheetOrWorkbook As Object = Nothing, _
-                                          Optional ByVal Params As Variant = Empty) As Long
+                                          Optional ByVal Params As Variant = Empty, _
+                                          Optional ByVal Report As cRunReport = Nothing) As Long
     Dim targetWb As Object
     If Not SheetOrWorkbook Is Nothing Then
         On Error Resume Next
@@ -3566,6 +3567,7 @@ Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
     Set mWorksheet = prevWs
 
     If cfgDf.RowCount = 0 Then
+        If Not Report Is Nothing Then Report.AddWarning "Config", "Style configuration is empty; no tables styled."
         ApplyBatchStylesFromTable = 0
         Exit Function
     End If
@@ -3588,9 +3590,12 @@ Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
 
     Dim styledCount As Long
     styledCount = 0
-    Dim ws As Object, lo As Object, r As Long, rowPat As String, isMatch As Boolean
+    Dim ws As Object, lo As Object, r As Long, rowPat As String, isMatch As Boolean, st As cTableStyler
     For Each ws In targetWb.Worksheets
-        If ws.ProtectContents Then GoTo NextBatchWs
+        If ws.ProtectContents Then
+            If Not Report Is Nothing Then Report.AddWarning ws.Name, "Worksheet is protected; skipped."
+            GoTo NextBatchWs
+        End If
         For Each lo In ws.ListObjects
             If Len(cfgTableName) > 0 And StrComp(lo.Name, cfgTableName, vbTextCompare) = 0 Then
                 GoTo NextBatchLo
@@ -3604,7 +3609,7 @@ Public Function ApplyBatchStylesFromTable(ByVal ConfigTableOrDf As Variant, _
                     If Len(enabledCol) > 0 Then
                         If Not ParseStyleBool(cfgDf.Item(r, enabledCol), True) Then GoTo NextCfgCheck
                     End If
-                    rowPat = SafeStr(cfgDf.Item(r, scopeCol))
+                    rowPat = mSafeGuard.SafeStr(cfgDf.Item(r, scopeCol))
                     If ScopeMatchesTarget(rowPat, lo.Name) Then
                         isMatch = True
                         Exit For
@@ -3614,10 +3619,24 @@ NextCfgCheck:
             End If
 
             If isMatch Then
-                Dim st As New cTableStyler
-                st.AttachListObject lo
-                st.ApplyStyleFromTable cfgDf, TargetScope:=lo.Name, Params:=Params, BatchUpdate:=True
-                styledCount = styledCount + 1
+                Set st = New cTableStyler
+                If Not Report Is Nothing Then
+                    On Error Resume Next
+                    st.AttachListObject lo
+                    st.ApplyStyleFromTable cfgDf, TargetScope:=lo.Name, Params:=Params, BatchUpdate:=True
+                    If Err.Number <> 0 Then
+                        Report.AddError ws.Name & "!" & lo.Name, Err.Number, Err.Description
+                        Err.Clear
+                    Else
+                        Report.RecordSuccess ws.Name & "!" & lo.Name, "Styled table"
+                        styledCount = styledCount + 1
+                    End If
+                    On Error GoTo 0
+                Else
+                    st.AttachListObject lo
+                    st.ApplyStyleFromTable cfgDf, TargetScope:=lo.Name, Params:=Params, BatchUpdate:=True
+                    styledCount = styledCount + 1
+                End If
             End If
 NextBatchLo:
         Next lo
@@ -3698,34 +3717,6 @@ Private Function ParseInlineOptionBool(ByVal SpecText As String, ByVal KeyName A
         End If
     Next p
     ParseInlineOptionBool = Empty
-End Function
-
-Private Function SafeStr(ByVal V As Variant) As String
-    If IsEmpty(V) Or IsNull(V) Or IsError(V) Then
-        SafeStr = ""
-    Else
-        SafeStr = CStr(V)
-    End If
-End Function
-
-Private Function ParseLongOr(ByVal V As Variant, ByVal DefaultVal As Long) As Long
-    If IsError(V) Or IsNull(V) Or IsEmpty(V) Then
-        ParseLongOr = DefaultVal
-    ElseIf IsNumeric(V) Then
-        ParseLongOr = CLng(V)
-    Else
-        ParseLongOr = DefaultVal
-    End If
-End Function
-
-Private Function ParseDoubleOr(ByVal V As Variant, ByVal DefaultVal As Double) As Double
-    If IsError(V) Or IsNull(V) Or IsEmpty(V) Then
-        ParseDoubleOr = DefaultVal
-    ElseIf IsNumeric(V) Then
-        ParseDoubleOr = CDbl(V)
-    Else
-        ParseDoubleOr = DefaultVal
-    End If
 End Function
 
 Private Sub CheckAttached(ByVal MethodName As String)

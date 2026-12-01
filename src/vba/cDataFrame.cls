@@ -7829,7 +7829,7 @@ Public Function FuzzyMerge(ByVal RightTable As cDataFrame, _
         ReDim rRowIdx(1 To rCountRight)
         For r = 1 To rCountRight
             rawK = RightTable.Item(r, rKeyName)
-            normK = fuz.NormalizeFuzzyText(SafeFuzzyKeyStr(rawK), False)
+            normK = fuz.NormalizeFuzzyText(mSafeGuard.SafeStr(rawK), False)
             If Len(normK) > 0 Then
                 If Not exactDict.Exists(normK) Then
                     exactDict.Add normK, r
@@ -7882,7 +7882,7 @@ Public Function FuzzyMerge(ByVal RightTable As cDataFrame, _
     Dim lNorm As String, j As Long, outPos As Long
     For r = 1 To mRowCount
         rawK = Me.Item(r, lKeyName)
-        lNorm = fuz.NormalizeFuzzyText(SafeFuzzyKeyStr(rawK), False)
+        lNorm = fuz.NormalizeFuzzyText(mSafeGuard.SafeStr(rawK), False)
         bestRow = 0
         bestScore = 0#
 
@@ -7924,12 +7924,4 @@ Public Function FuzzyMerge(ByVal RightTable As cDataFrame, _
     Next r
 
     Set FuzzyMerge = outDf
-End Function
-
-Private Function SafeFuzzyKeyStr(ByVal V As Variant) As String
-    If IsEmpty(V) Or IsNull(V) Or IsError(V) Then
-        SafeFuzzyKeyStr = ""
-    Else
-        SafeFuzzyKeyStr = CStr(V)
-    End If
 End Function

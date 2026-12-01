@@ -101,6 +101,7 @@ Public Function RunAllTests() As String
     Test_AdvancedTableStyleParamsAndPerf
     Test_TableNameStyleSuite
     Test_EdgeCaseHardening
+    Test_SafeGuardAndRunReport
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5580,4 +5581,190 @@ TestFail:
     ThisWorkbook.Worksheets("EdgeData").Delete
     On Error GoTo 0
     RecordFailure "Test_EdgeCaseHardening", failErr
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 59: mSafeGuard & cRunReport Safety and Observability
+' ------------------------------------------------------------------------------
+Private Sub Test_SafeGuardAndRunReport()
+    LogPrint "[TEST 59] mSafeGuard & cRunReport Safety and Observability..."
+
+    On Error GoTo TestFail
+
+    ' 59.1: mSafeGuard.SafeStr / SafeLng / SafeDbl / SafeBool / SafeDate
+    AssertEqual mSafeGuard.SafeStr(CVErr(2042)), "", "SafeStr handles CVErr(2042)"
+    AssertEqual mSafeGuard.SafeStr(Null, "N/A"), "N/A", "SafeStr handles Null with DefaultVal"
+    AssertEqual mSafeGuard.SafeStr(Empty), "", "SafeStr handles Empty"
+    AssertEqual mSafeGuard.SafeStr(123), "123", "SafeStr converts numeric to string"
+
+    AssertEqual mSafeGuard.SafeLng(CVErr(2042), -1&), -1&, "SafeLng handles CVErr(2042)"
+    AssertEqual mSafeGuard.SafeLng(Null, -1&), -1&, "SafeLng handles Null"
+    AssertEqual mSafeGuard.SafeLng(Empty, 7&), 7&, "SafeLng handles Empty"
+    AssertEqual mSafeGuard.SafeLng("abc", 9&), 9&, "SafeLng handles non-numeric string"
+    AssertEqual mSafeGuard.SafeLng("42", 0&), 42&, "SafeLng parses numeric string"
+    AssertEqual mSafeGuard.SafeLng(1E+20, -5&), -5&, "SafeLng handles Long overflow safely"
+
+    AssertEqual mSafeGuard.SafeDbl(CVErr(2042), -1#), -1#, "SafeDbl handles CVErr(2042)"
+    AssertEqual mSafeGuard.SafeDbl(Null, -1#), -1#, "SafeDbl handles Null"
+    AssertEqual mSafeGuard.SafeDbl(Empty, 2.5), 2.5, "SafeDbl handles Empty"
+    AssertEqual mSafeGuard.SafeDbl("abc", 3.5), 3.5, "SafeDbl handles non-numeric string"
+    AssertEqual mSafeGuard.SafeDbl("3.14", 0#), 3.14, "SafeDbl parses numeric string"
+    AssertEqual mSafeGuard.SafeDbl("1E400", -9#), -9#, "SafeDbl handles Double overflow safely"
+
+    AssertTrue Not mSafeGuard.SafeBool(CVErr(2042), False), "SafeBool handles CVErr(2042)"
+    AssertTrue mSafeGuard.SafeBool(Null, True), "SafeBool handles Null with DefaultVal=True"
+    AssertTrue Not mSafeGuard.SafeBool(Empty, False), "SafeBool handles Empty"
+    AssertTrue mSafeGuard.SafeBool("TRUE"), "SafeBool parses TRUE"
+    AssertTrue Not mSafeGuard.SafeBool("false", True), "SafeBool parses false"
+    AssertTrue mSafeGuard.SafeBool("yes"), "SafeBool parses yes"
+    AssertTrue Not mSafeGuard.SafeBool("NO", True), "SafeBool parses NO"
+    AssertTrue mSafeGuard.SafeBool("1"), "SafeBool parses 1"
+    AssertTrue Not mSafeGuard.SafeBool("0", True), "SafeBool parses 0"
+    AssertTrue mSafeGuard.SafeBool(5), "SafeBool parses non-zero number as True"
+    AssertTrue Not mSafeGuard.SafeBool(0, True), "SafeBool parses 0 number as False"
+
+    AssertTrue IsEmpty(mSafeGuard.SafeDate(CVErr(2042))), "SafeDate handles CVErr(2042)"
+    AssertTrue IsEmpty(mSafeGuard.SafeDate("not-a-date")), "SafeDate handles invalid date string"
+    Dim dtParsed As Variant
+    dtParsed = mSafeGuard.SafeDate("2026-12-01")
+    AssertTrue IsDate(dtParsed) And Year(CDate(dtParsed)) = 2026, "SafeDate parses valid date string"
+
+    ' 59.2: IsArrayAllocated & SafeArrayDimCount
+    Dim unallocArr() As Variant
+    Dim emptyArr As Variant
+    emptyArr = Array()
+    Dim arr1D As Variant
+    arr1D = Array("A", "B", "C")
+    Dim arr2D(1 To 2, 1 To 3) As Variant
+
+    AssertTrue Not mSafeGuard.IsArrayAllocated(123), "IsArrayAllocated False for scalar"
+    AssertTrue Not mSafeGuard.IsArrayAllocated(unallocArr), "IsArrayAllocated False for unallocated array"
+    AssertTrue Not mSafeGuard.IsArrayAllocated(emptyArr), "IsArrayAllocated False for Array()"
+    AssertTrue mSafeGuard.IsArrayAllocated(arr1D), "IsArrayAllocated True for 1D array"
+    AssertTrue mSafeGuard.IsArrayAllocated(arr2D), "IsArrayAllocated True for 2D array"
+
+    AssertEqual mSafeGuard.SafeArrayDimCount(123), 0&, "SafeArrayDimCount 0 for scalar"
+    AssertEqual mSafeGuard.SafeArrayDimCount(unallocArr), 0&, "SafeArrayDimCount 0 for unallocated array"
+    AssertEqual mSafeGuard.SafeArrayDimCount(emptyArr), 0&, "SafeArrayDimCount 0 for Array()"
+    AssertEqual mSafeGuard.SafeArrayDimCount(arr1D), 1&, "SafeArrayDimCount 1 for 1D array"
+    AssertEqual mSafeGuard.SafeArrayDimCount(arr2D), 2&, "SafeArrayDimCount 2 for 2D array"
+
+    ' 59.3: cRunReport standalone (StartRun, RecordSuccess, AddWarning, AddError, Summary, ToDataFrame, ToLogSheet)
+    On Error Resume Next
+    ThisWorkbook.Worksheets("RunReportLog").Delete
+    ThisWorkbook.Worksheets("RunReportData").Delete
+    ThisWorkbook.Worksheets("RunReportProt").Delete
+    On Error GoTo TestFail
+
+    Dim wsLog As Object
+    Set wsLog = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsLog.Name = "RunReportLog"
+
+    Dim rpt As New cRunReport
+    rpt.StartRun "BatchStyle"
+    AssertEqual rpt.OperationName, "BatchStyle", "cRunReport.OperationName set"
+    AssertTrue rpt.IsClean, "cRunReport.IsClean True initially"
+
+    Dim hdrOnlyRng As Object
+    Set hdrOnlyRng = rpt.ToLogSheet(wsLog, "A1")
+    AssertEqual hdrOnlyRng.Rows.Count, 1&, "cRunReport.ToLogSheet writes headers only when 0 entries"
+    AssertEqual CStr(wsLog.Range("A1").Value), "Timestamp", "cRunReport.ToLogSheet header col 1 is Timestamp"
+    AssertEqual CStr(wsLog.Range("F1").Value), "Message", "cRunReport.ToLogSheet header col 6 is Message"
+
+    rpt.RecordSuccess "Sheet1!tbl_A", "Styled"
+    rpt.RecordSuccess "Sheet2!tbl_B", "Styled"
+    rpt.AddWarning "Sheet3", "Protected sheet skipped"
+    AssertEqual rpt.TotalProcessed, 3&, "cRunReport.TotalProcessed = 3"
+    AssertEqual rpt.SucceededCount, 2&, "cRunReport.SucceededCount = 2"
+    AssertEqual rpt.WarningCount, 1&, "cRunReport.WarningCount = 1"
+    AssertEqual rpt.ErrorCount, 0&, "cRunReport.ErrorCount = 0"
+    AssertTrue rpt.HasWarnings And Not rpt.HasErrors And Not rpt.IsClean, "cRunReport flags match warning state"
+    AssertEqual rpt.Summary(), "[BatchStyle] Processed=3, OK=2, Warn=1, Err=0", "cRunReport.Summary format matches"
+
+    rpt.AddError "Sheet4!tbl_C", 1004&, "Cannot write", 5&
+    AssertEqual rpt.ErrorCount, 1&, "cRunReport.ErrorCount = 1"
+    AssertTrue rpt.HasErrors, "cRunReport.HasErrors True after AddError"
+
+    Dim dfRpt As cDataFrame
+    Set dfRpt = rpt.ToDataFrame()
+    AssertEqual dfRpt.RowCount, 4&, "cRunReport.ToDataFrame has 4 rows"
+    AssertEqual dfRpt.ColumnCount, 6&, "cRunReport.ToDataFrame has 6 columns"
+    AssertEqual CStr(dfRpt.Item(3, "Level")), "WARN", "cRunReport.ToDataFrame row 3 Level is WARN"
+    AssertEqual CStr(dfRpt.Item(4, "Level")), "ERROR", "cRunReport.ToDataFrame row 4 Level is ERROR"
+    AssertEqual CLng(dfRpt.Item(4, "ErrCode")), 1004&, "cRunReport.ToDataFrame row 4 ErrCode is 1004"
+    AssertEqual CLng(dfRpt.Item(4, "RowRef")), 5&, "cRunReport.ToDataFrame row 4 RowRef is 5"
+
+    Dim writtenRng As Object
+    Set writtenRng = rpt.ToLogSheet(wsLog, "B3")
+    AssertEqual writtenRng.Rows.Count, 5&, "cRunReport.ToLogSheet wrote 1 header + 4 data rows"
+    AssertEqual CStr(wsLog.Range("C4").Value), "OK", "cRunReport.ToLogSheet row 1 Level is OK"
+    AssertEqual CStr(wsLog.Range("C7").Value), "ERROR", "cRunReport.ToLogSheet row 4 Level is ERROR"
+
+    ' 59.4: cTableStyler.ApplyBatchStylesFromTable + cReportBuilder.ExportSplitPDF with Report:=
+    Dim wsRptData As Object, wsRptProt As Object
+    Set wsRptData = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsRptData.Name = "RunReportData"
+    Set wsRptProt = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsRptProt.Name = "RunReportProt"
+
+    Dim dfTgt As New cDataFrame
+    dfTgt.AddColumn "Item": dfTgt.AddColumn "Val"
+    dfTgt.AddRow "X", 10
+    dfTgt.ToListObject wsRptData.Range("A1"), "tbl_RptTarget"
+
+    Dim dfProtLo As New cDataFrame
+    dfProtLo.AddColumn "A": dfProtLo.AddRow 1
+    dfProtLo.ToListObject wsRptProt.Range("A1"), "tbl_RptProt"
+    wsRptProt.Protect "123"
+
+    Dim dfBatchCfg As New cDataFrame
+    dfBatchCfg.AddColumn "TargetTable": dfBatchCfg.AddColumn "RuleType": dfBatchCfg.AddColumn "Target"
+    dfBatchCfg.AddRow "tbl_Rpt*", "THEME", "NAVY"
+
+    Dim rptBatch As New cRunReport
+    rptBatch.StartRun "BatchStyleLive"
+    Dim styBatchRpt As New cTableStyler
+    Dim cntRptStyled As Long
+    cntRptStyled = styBatchRpt.ApplyBatchStylesFromTable(dfBatchCfg, ThisWorkbook, Report:=rptBatch)
+    AssertTrue cntRptStyled >= 1&, "ApplyBatchStylesFromTable with Report styled target table"
+    AssertTrue rptBatch.SucceededCount >= 1&, "ApplyBatchStylesFromTable recorded success in cRunReport"
+    AssertTrue rptBatch.WarningCount >= 1&, "ApplyBatchStylesFromTable recorded protected-sheet warning in cRunReport"
+    AssertEqual rptBatch.ErrorCount, 0&, "ApplyBatchStylesFromTable had 0 errors"
+
+    Dim dfPdfSrc As New cDataFrame
+    dfPdfSrc.AddColumn "Grp": dfPdfSrc.AddColumn "Val"
+    dfPdfSrc.AddRow "Alpha", 100
+    dfPdfSrc.AddRow "Beta", 200
+    Dim fsoRpt As Object: Set fsoRpt = CreateObject("Scripting.FileSystemObject")
+    Dim pdfRptDir As String: pdfRptDir = Environ$("TEMP") & "\vba_runreport_pdf_test"
+    If fsoRpt.FolderExists(pdfRptDir) Then fsoRpt.DeleteFolder pdfRptDir, True
+
+    Dim rptPdf As New cRunReport
+    rptPdf.StartRun "SplitPDF"
+    Dim rbRpt As New cReportBuilder
+    Dim dfPdfRes As cDataFrame
+    Set dfPdfRes = rbRpt.ExportSplitPDF(dfPdfSrc, "Grp", pdfRptDir, FilePrefix:="Rpt_", Report:=rptPdf)
+    AssertEqual dfPdfRes.RowCount, 2&, "ExportSplitPDF with Report produced 2 rows"
+    AssertEqual rptPdf.SucceededCount, 2&, "ExportSplitPDF recorded 2 successes in cRunReport"
+    AssertTrue rptPdf.IsClean, "ExportSplitPDF cRunReport is clean"
+
+    On Error Resume Next
+    If fsoRpt.FolderExists(pdfRptDir) Then fsoRpt.DeleteFolder pdfRptDir, True
+    wsRptProt.Unprotect "123"
+    wsRptProt.Delete
+    wsRptData.Delete
+    wsLog.Delete
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr59 As String
+    failErr59 = Err.Description
+    On Error Resume Next
+    ThisWorkbook.Worksheets("RunReportProt").Unprotect "123"
+    ThisWorkbook.Worksheets("RunReportProt").Delete
+    ThisWorkbook.Worksheets("RunReportData").Delete
+    ThisWorkbook.Worksheets("RunReportLog").Delete
+    On Error GoTo 0
+    RecordFailure "Test_SafeGuardAndRunReport", failErr59
 End Sub

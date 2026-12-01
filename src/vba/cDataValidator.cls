@@ -364,7 +364,7 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                         If IsError(v) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
-                            AddError r, colName, v, "NOT_IN_LIST", "Value '" & SafeStr(v) & "' is not in allowed value list."
+                            AddError r, colName, v, "NOT_IN_LIST", "Value '" & mSafeGuard.SafeStr(v) & "' is not in allowed value list."
                         ElseIf Not allowedDict.Exists(CStr(v)) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
@@ -377,7 +377,7 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                         If IsError(v) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
-                            AddError r, colName, v, "PATTERN_MISMATCH", "Value '" & SafeStr(v) & "' does not match pattern '" & likePattern & "'."
+                            AddError r, colName, v, "PATTERN_MISMATCH", "Value '" & mSafeGuard.SafeStr(v) & "' does not match pattern '" & likePattern & "'."
                         ElseIf Not (CStr(v) Like likePattern) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
@@ -396,7 +396,7 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                             mIsValid = False
                             failedRowTracker.Item(r) = True
                             AddError r, colName, v, "REGEX_MISMATCH", _
-                                     "Value '" & SafeStr(v) & "' failed regex '" & rx.Pattern & "'."
+                                     "Value '" & mSafeGuard.SafeStr(v) & "' failed regex '" & rx.Pattern & "'."
                         ElseIf Not rx.Test(CStr(v)) Then
                             mIsValid = False
                             failedRowTracker.Item(r) = True
@@ -479,7 +479,7 @@ Public Function Validate(ByVal TargetDf As cDataFrame) As Boolean
                         If Len(descStr) > 0 Then
                             crMsg = descStr
                         Else
-                            crMsg = lName & " (" & SafeStr(lVal) & ") " & opStr & " " & rName & " (" & SafeStr(rVal) & ") failed."
+                            crMsg = lName & " (" & mSafeGuard.SafeStr(lVal) & ") " & opStr & " " & rName & " (" & mSafeGuard.SafeStr(rVal) & ") failed."
                         End If
                         AddError rowI, lName, lVal, "CROSS_COLUMN_RULE", crMsg
                     End If
@@ -841,13 +841,5 @@ Private Function ParseRuleBool(ByVal Val As Variant, Optional ByVal DefaultVal A
         ParseRuleBool = False
     Else
         ParseRuleBool = DefaultVal
-    End If
-End Function
-
-Private Function SafeStr(ByVal V As Variant) As String
-    If IsEmpty(V) Or IsNull(V) Or IsError(V) Then
-        SafeStr = ""
-    Else
-        SafeStr = CStr(V)
     End If
 End Function
