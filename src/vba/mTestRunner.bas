@@ -103,6 +103,7 @@ Public Function RunAllTests() As String
     Test_EdgeCaseHardening
     Test_SafeGuardAndRunReport
     Test_DirtyMatrixFuzzSuite
+    Test_PerformanceBatching
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -6242,4 +6243,132 @@ TestFail:
     ThisWorkbook.Worksheets("FuzzWS1").Delete
     On Error GoTo 0
     RecordFailure "Test_DirtyMatrixFuzzSuite", failErr60
+End Sub
+
+' ------------------------------------------------------------------------------
+' Test 61: Performance Batching (O(N) Join Serialization + Chunked Union 50)
+' ------------------------------------------------------------------------------
+Private Sub Test_PerformanceBatching()
+    On Error GoTo TestFail
+    LogPrint "[TEST 61] Performance Batching (Join + Chunked Union 50)..."
+
+    ' 1. 1,000-row cDataFrame ToJSON / ToHTML / ToMarkdown
+    Dim df As New cDataFrame
+    Dim arrIds() As Variant, arrNames() As Variant, arrTags() As Variant
+    ReDim arrIds(1 To 1000)
+    ReDim arrNames(1 To 1000)
+    ReDim arrTags(1 To 1000)
+
+    Dim i As Long
+    For i = 1 To 1000
+        arrIds(i) = i
+        arrNames(i) = "Item" & CStr(i)
+        arrTags(i) = "Tag" & CStr(i Mod 5)
+    Next i
+    df.AddColumn "ID", , arrIds
+    df.AddColumn "Name", , arrNames
+    df.AddColumn "Tag", , arrTags
+
+    Dim jsonRec As String, jsonSplit As String, mdStr As String, htmlStr As String
+    jsonRec = df.ToJSON("RECORDS")
+    jsonSplit = df.ToJSON("SPLIT")
+    mdStr = df.ToMarkdown()
+    htmlStr = df.ToHTML()
+
+    AssertTrue Left$(jsonRec, 7) = "[{""ID"":", "ToJSON RECORDS 1000 rows starts with [{ID:"
+    AssertTrue Right$(jsonRec, 2) = "}]", "ToJSON RECORDS 1000 rows ends with }]"
+    AssertTrue InStr(1, jsonRec, """Name"":""Item1000""", vbBinaryCompare) > 0, "ToJSON RECORDS contains row 1000"
+    AssertTrue InStr(1, jsonSplit, """data"":[[1,", vbBinaryCompare) > 0, "ToJSON SPLIT contains row 1"
+    AssertTrue Left$(mdStr, 19) = "| ID | Name | Tag |", "ToMarkdown 1000 rows header matches"
+    AssertTrue InStr(1, mdStr, "| 1000 | Item1000 |", vbBinaryCompare) > 0, "ToMarkdown contains row 1000"
+    AssertTrue Left$(htmlStr, 7) = "<style>", "ToHTML 1000 rows starts with <style>"
+    AssertTrue Right$(htmlStr, 8) = "</table>", "ToHTML 1000 rows ends with </table>"
+    AssertTrue InStr(1, htmlStr, "<td>Item1000</td>", vbBinaryCompare) > 0, "ToHTML contains row 1000"
+
+    ' 2. 120-row table crossing 50-range Union chunk boundary
+    Dim wsPerf As Worksheet
+    Set wsPerf = ThisWorkbook.Worksheets.Add
+    wsPerf.Name = "PerfBatchWS"
+
+    Dim tblData(1 To 121, 1 To 5) As Variant
+    tblData(1, 1) = "ID": tblData(1, 2) = "Tag": tblData(1, 3) = "DiffStatus"
+    tblData(1, 4) = "ChangedColumns": tblData(1, 5) = "DimCol"
+    For i = 1 To 120
+        tblData(i + 1, 1) = "[ SEC ] Row " & CStr(i)
+        tblData(i + 1, 2) = "ALPHA"
+        If i <= 115 Then
+            tblData(i + 1, 3) = "ADDED"
+            tblData(i + 1, 4) = ""
+        Else
+            tblData(i + 1, 3) = "MODIFIED"
+            tblData(i + 1, 4) = "Tag"
+        End If
+        tblData(i + 1, 5) = "X"
+    Next i
+    wsPerf.Range("A1:E121").Value = tblData
+
+    Dim styler As New cTableStyler
+    styler.AttachRange wsPerf.Range("A1:E121"), True
+
+    ' Verify BeginUpdate / mInBatchOperation is respected across all 4 methods
+    Dim prevScreen As Boolean
+    prevScreen = Application.ScreenUpdating
+    styler.BeginUpdate
+    AssertTrue Not Application.ScreenUpdating, "ScreenUpdating False inside caller BeginUpdate"
+
+    styler.SetSectionRowHeight "ID", "[ SEC ]*", 28, True, RGB(240, 240, 240), RGB(10, 20, 30)
+    AssertTrue Not Application.ScreenUpdating, "ScreenUpdating stays False after SetSectionRowHeight"
+
+    styler.AutoColorTags "Tag", True
+    AssertTrue Not Application.ScreenUpdating, "ScreenUpdating stays False after AutoColorTags"
+
+    styler.DimColumns "DimCol", "DimCol", "-"
+    AssertTrue Not Application.ScreenUpdating, "ScreenUpdating stays False after DimColumns"
+
+    ' Check SetSectionRowHeight on row 1 and row 120 (before ApplyDiffStyling overwrites fill)
+    AssertEqual CLng(wsPerf.Rows(2).RowHeight), 28&, "SetSectionRowHeight row 1 height"
+    AssertEqual CLng(wsPerf.Rows(121).RowHeight), 28&, "SetSectionRowHeight row 120 height (>100)"
+    AssertTrue wsPerf.Cells(121, 1).Font.Bold, "SetSectionRowHeight row 120 bold"
+    AssertEqual wsPerf.Cells(121, 1).Interior.Color, RGB(240, 240, 240), "SetSectionRowHeight row 120 bg"
+
+    ' Check AutoColorTags on row 1 and row 120 (Sky palette slot 0)
+    AssertEqual wsPerf.Cells(2, 2).Interior.Color, RGB(224, 242, 254), "AutoColorTags row 1 bg"
+    AssertEqual wsPerf.Cells(121, 2).Interior.Color, RGB(224, 242, 254), "AutoColorTags row 120 bg (>100)"
+    AssertTrue wsPerf.Cells(121, 2).Font.Bold, "AutoColorTags row 120 bold"
+
+    ' Check DimColumns on row 1 and row 120
+    AssertEqual CStr(wsPerf.Cells(2, 5).Value), "-", "DimColumns row 1 placeholder"
+    AssertEqual CStr(wsPerf.Cells(121, 5).Value), "-", "DimColumns row 120 placeholder"
+    AssertEqual wsPerf.Cells(121, 5).Interior.Color, 15788258, "DimColumns row 120 bg"
+
+    ' Check ApplyDiffStyling (115 ADDED rows > 100 + 5 MODIFIED rows)
+    styler.ApplyDiffStyling "DiffStatus", "ChangedColumns"
+    AssertTrue Not Application.ScreenUpdating, "ScreenUpdating stays False after ApplyDiffStyling"
+
+    styler.EndUpdate
+    AssertEqual Application.ScreenUpdating, prevScreen, "ScreenUpdating restored after EndUpdate"
+
+    AssertEqual wsPerf.Cells(2, 1).Interior.Color, RGB(220, 252, 231), "ApplyDiffStyling ADDED row 1"
+    AssertEqual wsPerf.Cells(116, 1).Interior.Color, RGB(220, 252, 231), "ApplyDiffStyling ADDED row 115 (>100)"
+    AssertEqual wsPerf.Cells(121, 1).Interior.Color, RGB(254, 249, 195), "ApplyDiffStyling MODIFIED row 120"
+    AssertEqual wsPerf.Cells(121, 2).Interior.Color, RGB(253, 224, 71), "ApplyDiffStyling MODIFIED cell row 120"
+    AssertTrue wsPerf.Cells(121, 2).Font.Bold, "ApplyDiffStyling MODIFIED cell row 120 bold"
+
+    ' --- Cleanup ---
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    wsPerf.Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr61 As String
+    failErr61 = Err.Number & ": " & Err.Description & " (" & Err.Source & ")"
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("PerfBatchWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    RecordFailure "Test_PerformanceBatching", failErr61
 End Sub

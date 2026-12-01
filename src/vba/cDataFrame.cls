@@ -3865,32 +3865,31 @@ Public Function ToMarkdown(Optional ByVal MaxRows As Long = 0) As String
         Exit Function
     End If
 
-    Dim sb As String
     Dim colKey As Variant, c As Long, r As Long
-    Dim colNames() As String
     Dim numCols As Long
     numCols = mCols.Count
-    ReDim colNames(1 To numCols)
 
-    ' Header row
-    sb = "| "
+    Dim colObjs() As cColumn
+    Dim hdrParts() As String
+    Dim sepParts() As String
+    ReDim colObjs(1 To numCols)
+    ReDim hdrParts(1 To numCols)
+    ReDim sepParts(1 To numCols)
+
     c = 1
     For Each colKey In mCols.Keys
-        colNames(c) = CStr(colKey)
-        sb = sb & Replace(colNames(c), "|", "\|") & " | "
+        Set colObjs(c) = mCols.Item(colKey)
+        hdrParts(c) = Replace(CStr(colKey), "|", "\|")
+        sepParts(c) = ":---"
         c = c + 1
     Next colKey
-    sb = sb & vbCrLf
 
-    ' Separator row
-    sb = sb & "| "
-    For c = 1 To numCols
-        sb = sb & ":--- | "
-    Next c
-    sb = sb & vbCrLf
+    Dim headerAndSep As String
+    headerAndSep = "| " & Join(hdrParts, " | ") & " | " & vbCrLf & _
+                   "| " & Join(sepParts, " | ") & " | " & vbCrLf
 
     If mRowCount = 0 Then
-        ToMarkdown = sb
+        ToMarkdown = headerAndSep
         Exit Function
     End If
 
@@ -3900,11 +3899,15 @@ Public Function ToMarkdown(Optional ByVal MaxRows As Long = 0) As String
         renderRows = MaxRows
     End If
 
+    Dim rowStrs() As String
+    Dim cellParts() As String
+    ReDim rowStrs(1 To renderRows)
+    ReDim cellParts(1 To numCols)
+
     Dim v As Variant, strVal As String
     For r = 1 To renderRows
-        sb = sb & "| "
         For c = 1 To numCols
-            v = mCols(colNames(c)).Item(r)
+            v = colObjs(c).Item(r)
             If IsError(v) Then
                 strVal = "#ERR:" & CStr(CLng(v))
             ElseIf IsEmpty(v) Or IsNull(v) Then
@@ -3912,16 +3915,17 @@ Public Function ToMarkdown(Optional ByVal MaxRows As Long = 0) As String
             Else
                 strVal = CStr(v)
             End If
-            sb = sb & Replace(strVal, "|", "\|") & " | "
+            cellParts(c) = Replace(strVal, "|", "\|")
         Next c
-        sb = sb & vbCrLf
+        rowStrs(r) = "| " & Join(cellParts, " | ") & " | "
     Next r
 
+    Dim footer As String
     If MaxRows > 0 And mRowCount > MaxRows Then
-        sb = sb & "| *... (" & CStr(mRowCount - MaxRows) & " more rows) ...* |" & vbCrLf
+        footer = "| *... (" & CStr(mRowCount - MaxRows) & " more rows) ...* |" & vbCrLf
     End If
 
-    ToMarkdown = sb
+    ToMarkdown = headerAndSep & Join(rowStrs, vbCrLf) & vbCrLf & footer
 End Function
 
 ' Exports DataFrame as an HTML table string with optional modern responsive CSS styling
@@ -3932,55 +3936,66 @@ Public Function ToHTML(Optional ByVal TableClass As String = "dataframe", _
         Exit Function
     End If
 
-    Dim sb As String
+    Dim cssBlock As String
     If IncludeCSS Then
-        sb = "<style>" & vbCrLf & _
-             "  table." & TableClass & " { border-collapse: collapse; width: 100%; font-family: Segoe UI, Arial, sans-serif; font-size: 13px; }" & vbCrLf & _
-             "  table." & TableClass & " th { background-color: #1F4E79; color: white; font-weight: 600; text-align: left; padding: 8px 12px; border: 1px solid #D9D9D9; }" & vbCrLf & _
-             "  table." & TableClass & " td { padding: 6px 12px; border: 1px solid #E0E0E0; }" & vbCrLf & _
-             "  table." & TableClass & " tr:nth-child(even) { background-color: #F8F9FA; }" & vbCrLf & _
-             "  table." & TableClass & " tr:hover { background-color: #F0F4F8; }" & vbCrLf & _
-             "</style>" & vbCrLf
+        cssBlock = "<style>" & vbCrLf & _
+                   "  table." & TableClass & " { border-collapse: collapse; width: 100%; font-family: Segoe UI, Arial, sans-serif; font-size: 13px; }" & vbCrLf & _
+                   "  table." & TableClass & " th { background-color: #1F4E79; color: white; font-weight: 600; text-align: left; padding: 8px 12px; border: 1px solid #D9D9D9; }" & vbCrLf & _
+                   "  table." & TableClass & " td { padding: 6px 12px; border: 1px solid #E0E0E0; }" & vbCrLf & _
+                   "  table." & TableClass & " tr:nth-child(even) { background-color: #F8F9FA; }" & vbCrLf & _
+                   "  table." & TableClass & " tr:hover { background-color: #F0F4F8; }" & vbCrLf & _
+                   "</style>" & vbCrLf
     End If
 
-    sb = sb & "<table class=""" & TableClass & """>" & vbCrLf
-    sb = sb & "  <thead>" & vbCrLf & "    <tr>" & vbCrLf
-
     Dim colKey As Variant, c As Long, r As Long
-    Dim colNames() As String
     Dim numCols As Long
     numCols = mCols.Count
-    ReDim colNames(1 To numCols)
+
+    Dim colObjs() As cColumn
+    Dim hdrParts() As String
+    ReDim colObjs(1 To numCols)
+    ReDim hdrParts(1 To numCols)
 
     c = 1
     For Each colKey In mCols.Keys
-        colNames(c) = CStr(colKey)
-        sb = sb & "      <th>" & colNames(c) & "</th>" & vbCrLf
+        Set colObjs(c) = mCols.Item(colKey)
+        hdrParts(c) = "      <th>" & CStr(colKey) & "</th>"
         c = c + 1
     Next colKey
 
-    sb = sb & "    </tr>" & vbCrLf & "  </thead>" & vbCrLf
-    sb = sb & "  <tbody>" & vbCrLf
+    Dim headStr As String
+    headStr = cssBlock & "<table class=""" & TableClass & """>" & vbCrLf & _
+              "  <thead>" & vbCrLf & "    <tr>" & vbCrLf & _
+              Join(hdrParts, vbCrLf) & vbCrLf & _
+              "    </tr>" & vbCrLf & "  </thead>" & vbCrLf & _
+              "  <tbody>" & vbCrLf
 
-    Dim v As Variant, strVal As String
-    For r = 1 To mRowCount
-        sb = sb & "    <tr>" & vbCrLf
-        For c = 1 To numCols
-            v = mCols(colNames(c)).Item(r)
-            If IsError(v) Then
-                strVal = "#ERR:" & CStr(CLng(v))
-            ElseIf IsEmpty(v) Or IsNull(v) Then
-                strVal = ""
-            Else
-                strVal = Replace(Replace(CStr(v), "<", "&lt;"), ">", "&gt;")
-            End If
-            sb = sb & "      <td>" & strVal & "</td>" & vbCrLf
-        Next c
-        sb = sb & "    </tr>" & vbCrLf
-    Next r
+    Dim bodyStr As String
+    If mRowCount > 0 Then
+        Dim rowStrs() As String
+        Dim cellParts() As String
+        ReDim rowStrs(1 To mRowCount)
+        ReDim cellParts(1 To numCols)
 
-    sb = sb & "  </tbody>" & vbCrLf & "</table>"
-    ToHTML = sb
+        Dim v As Variant, strVal As String
+        For r = 1 To mRowCount
+            For c = 1 To numCols
+                v = colObjs(c).Item(r)
+                If IsError(v) Then
+                    strVal = "#ERR:" & CStr(CLng(v))
+                ElseIf IsEmpty(v) Or IsNull(v) Then
+                    strVal = ""
+                Else
+                    strVal = Replace(Replace(CStr(v), "<", "&lt;"), ">", "&gt;")
+                End If
+                cellParts(c) = "      <td>" & strVal & "</td>"
+            Next c
+            rowStrs(r) = "    <tr>" & vbCrLf & Join(cellParts, vbCrLf) & vbCrLf & "    </tr>"
+        Next r
+        bodyStr = Join(rowStrs, vbCrLf) & vbCrLf
+    End If
+
+    ToHTML = headStr & bodyStr & "  </tbody>" & vbCrLf & "</table>"
 End Function
 
 ' Evaluates an arithmetic expression containing column names, numbers, operators (+, -, *, /) and parentheses

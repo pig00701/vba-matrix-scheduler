@@ -1208,10 +1208,21 @@ Public Function SetSectionRowHeight(ByVal ColumnKey As Variant, _
         Err.Raise 9, "cTableStyler.SetSectionRowHeight", "Column index out of range: " & CStr(ColumnKey)
     End If
 
+    Dim didBegin As Boolean
+    If Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+    On Error GoTo CleanUp
+
     ' Read entire column values in 1 COM call
     Dim colVals As Variant
     colVals = mDataBodyRange.Columns(colIdx).Value2
 
+    Dim appObj As Object
+    Set appObj = mWorksheet.Application
+
+    Dim uSection As Object, cSection As Long, flushRng As Object
     Dim r As Long, rowText As String
     For r = 1 To mRowCount
         If mRowCount = 1 Then
@@ -1234,15 +1245,24 @@ Public Function SetSectionRowHeight(ByVal ColumnKey As Variant, _
         End If
 
         If isMatch Then
-            Dim rowRng As Object
-            Set rowRng = mDataBodyRange.Rows(r)
-            rowRng.RowHeight = Height
-            If Bold Then rowRng.Font.Bold = True
-            If BgColor >= 0 Then rowRng.Interior.Color = BgColor
-            If FontColor >= 0 Then rowRng.Font.Color = FontColor
+            Set flushRng = AppendToUnionBucket(appObj, uSection, cSection, mDataBodyRange.Rows(r), 50)
+            If Not flushRng Is Nothing Then
+                ApplySectionRowStyle flushRng, Height, Bold, BgColor, FontColor
+            End If
         End If
     Next r
 
+    If Not uSection Is Nothing Then
+        ApplySectionRowStyle uSection, Height, Bold, BgColor, FontColor
+        Set uSection = Nothing
+    End If
+
+CleanUp:
+    Dim errNum As Long, errDesc As String, errSrc As String
+    errNum = Err.Number: errDesc = Err.Description: errSrc = Err.Source
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    If errNum <> 0 Then Err.Raise errNum, errSrc, errDesc
     Set SetSectionRowHeight = Me
 End Function
 
@@ -1807,6 +1827,13 @@ Public Function DimColumns(ByVal FromColKey As Variant, _
         Exit Function
     End If
 
+    Dim didBegin As Boolean
+    If Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+    On Error GoTo CleanUp
+
     Dim absFrom As Long, absTo As Long
     absFrom = mTopLeftCell.Column + cFrom - 1
     absTo = mTopLeftCell.Column + cTo - 1
@@ -1826,6 +1853,12 @@ Public Function DimColumns(ByVal FromColKey As Variant, _
         mWorksheet.Range(mDataBodyRange.Cells(1, cFrom), mDataBodyRange.Cells(mRowCount, cTo)).Value = PlaceholderText
     End If
 
+CleanUp:
+    Dim errNum As Long, errDesc As String, errSrc As String
+    errNum = Err.Number: errDesc = Err.Description: errSrc = Err.Source
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    If errNum <> 0 Then Err.Raise errNum, errSrc, errDesc
     Set DimColumns = Me
 End Function
 
@@ -2878,6 +2911,13 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
         Err.Raise 5, "cTableStyler.ApplyDiffStyling", "Status column not found."
     End If
 
+    Dim didBegin As Boolean
+    If Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+    On Error GoTo CleanUp
+
     Dim clrAdd As Long, clrModRow As Long, clrModCell As Long, clrRem As Long
     clrAdd = IIf(AddedColor >= 0, AddedColor, RGB(220, 252, 231))        ' Soft emerald
     clrModRow = IIf(ModifiedRowColor >= 0, ModifiedRowColor, RGB(254, 249, 195)) ' Soft amber
@@ -2932,7 +2972,33 @@ Public Function ApplyDiffStyling(Optional ByVal StatusColKey As Variant = "DiffS
     FlushUnionFill uModRow, clrModRow, False
     FlushUnionFill uModCell, clrModCell, True
 
+CleanUp:
+    Dim errNum As Long, errDesc As String, errSrc As String
+    errNum = Err.Number: errDesc = Err.Description: errSrc = Err.Source
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    If errNum <> 0 Then Err.Raise errNum, errSrc, errDesc
     Set ApplyDiffStyling = Me
+End Function
+
+Private Function AppendToUnionBucket(ByVal AppObj As Object, _
+                                     ByRef UnionRng As Object, _
+                                     ByRef BatchCount As Long, _
+                                     ByVal AddRng As Object, _
+                                     Optional ByVal ChunkLimit As Long = 50) As Object
+    If UnionRng Is Nothing Then
+        Set UnionRng = AddRng
+    Else
+        Set UnionRng = AppObj.Union(UnionRng, AddRng)
+    End If
+    BatchCount = BatchCount + 1
+    If BatchCount >= ChunkLimit Then
+        Set AppendToUnionBucket = UnionRng
+        Set UnionRng = Nothing
+        BatchCount = 0
+    Else
+        Set AppendToUnionBucket = Nothing
+    End If
 End Function
 
 Private Sub AppendUnionAndFlush(ByVal AppObj As Object, _
@@ -2941,16 +3007,10 @@ Private Sub AppendUnionAndFlush(ByVal AppObj As Object, _
                                 ByVal CellOrRowRng As Object, _
                                 ByVal FillColor As Long, _
                                 ByVal MakeBold As Boolean)
-    If UnionRng Is Nothing Then
-        Set UnionRng = CellOrRowRng
-    Else
-        Set UnionRng = AppObj.Union(UnionRng, CellOrRowRng)
-    End If
-    BatchCount = BatchCount + 1
-    If BatchCount >= 30 Then
-        FlushUnionFill UnionRng, FillColor, MakeBold
-        Set UnionRng = Nothing
-        BatchCount = 0
+    Dim flushRng As Object
+    Set flushRng = AppendToUnionBucket(AppObj, UnionRng, BatchCount, CellOrRowRng, 50)
+    If Not flushRng Is Nothing Then
+        FlushUnionFill flushRng, FillColor, MakeBold
     End If
 End Sub
 
@@ -2960,6 +3020,26 @@ Private Sub FlushUnionFill(ByRef UnionRng As Object, ByVal FillColor As Long, By
         If MakeBold Then UnionRng.Font.Bold = True
         Set UnionRng = Nothing
     End If
+End Sub
+
+Private Sub ApplySectionRowStyle(ByVal TargetRng As Object, _
+                                 ByVal Height As Double, _
+                                 ByVal Bold As Boolean, _
+                                 ByVal BgColor As Long, _
+                                 ByVal FontColor As Long)
+    TargetRng.RowHeight = Height
+    If Bold Then TargetRng.Font.Bold = True
+    If BgColor >= 0 Then TargetRng.Interior.Color = BgColor
+    If FontColor >= 0 Then TargetRng.Font.Color = FontColor
+End Sub
+
+Private Sub ApplyTagBucketStyle(ByVal TargetRng As Object, _
+                                ByVal FillColor As Long, _
+                                ByVal FontColor As Long, _
+                                ByVal BoldText As Boolean)
+    TargetRng.Interior.Color = FillColor
+    TargetRng.Font.Color = FontColor
+    If BoldText Then TargetRng.Font.Bold = True
 End Sub
 
 ' ==============================================================================
@@ -3079,6 +3159,13 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
         Exit Function
     End If
 
+    Dim didBegin As Boolean
+    If Not mInBatchOperation Then
+        Me.BeginUpdate
+        didBegin = True
+    End If
+    On Error GoTo CleanUp
+
     Dim bodyVals As Variant
     If mRowCount = 1 And mColumnCount = 1 Then
         ReDim bodyVals(1 To 1, 1 To 1)
@@ -3112,7 +3199,7 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
     Dim nextPalIdx As Long
     nextPalIdx = 0
 
-    Dim i As Long, cIdx As Long, r As Long, keyStr As String, pSlot As Long
+    Dim i As Long, cIdx As Long, r As Long, keyStr As String, pSlot As Long, flushRng As Object
     For i = LBound(colIndices) To UBound(colIndices)
         cIdx = colIndices(i)
         If cIdx >= 1 And cIdx <= mColumnCount Then
@@ -3128,18 +3215,9 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
                             nextPalIdx = nextPalIdx + 1
                         End If
 
-                        If unionArr(pSlot) Is Nothing Then
-                            Set unionArr(pSlot) = mDataBodyRange.Cells(r, cIdx)
-                        Else
-                            Set unionArr(pSlot) = appObj.Union(unionArr(pSlot), mDataBodyRange.Cells(r, cIdx))
-                        End If
-                        batchArr(pSlot) = batchArr(pSlot) + 1
-                        If batchArr(pSlot) >= 30 Then
-                            unionArr(pSlot).Interior.Color = palFills(pSlot)
-                            unionArr(pSlot).Font.Color = palFonts(pSlot)
-                            If BoldText Then unionArr(pSlot).Font.Bold = True
-                            Set unionArr(pSlot) = Nothing
-                            batchArr(pSlot) = 0
+                        Set flushRng = AppendToUnionBucket(appObj, unionArr(pSlot), batchArr(pSlot), mDataBodyRange.Cells(r, cIdx), 50)
+                        If Not flushRng Is Nothing Then
+                            ApplyTagBucketStyle flushRng, palFills(pSlot), palFonts(pSlot), BoldText
                         End If
                     End If
                 End If
@@ -3149,13 +3227,17 @@ Public Function AutoColorTags(ByVal ColumnKeyOrPattern As Variant, _
 
     For pSlot = 0 To 9
         If Not unionArr(pSlot) Is Nothing Then
-            unionArr(pSlot).Interior.Color = palFills(pSlot)
-            unionArr(pSlot).Font.Color = palFonts(pSlot)
-            If BoldText Then unionArr(pSlot).Font.Bold = True
+            ApplyTagBucketStyle unionArr(pSlot), palFills(pSlot), palFonts(pSlot), BoldText
             Set unionArr(pSlot) = Nothing
         End If
     Next pSlot
 
+CleanUp:
+    Dim errNum As Long, errDesc As String, errSrc As String
+    errNum = Err.Number: errDesc = Err.Description: errSrc = Err.Source
+    If didBegin Then Me.EndUpdate
+    On Error GoTo 0
+    If errNum <> 0 Then Err.Raise errNum, errSrc, errDesc
     Set AutoColorTags = Me
 End Function
 
