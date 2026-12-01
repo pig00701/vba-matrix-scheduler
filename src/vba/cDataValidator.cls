@@ -715,17 +715,27 @@ Public Function AddRulesFromTable(ByVal RuleTableOrDf As Variant) As cDataValida
         minV = Empty
         maxV = Empty
         If Len(minCol) > 0 Then
-            Dim rawMin As Variant
+            Dim rawMin As Variant, minTxt As String
             rawMin = ruleDf.Item(r, minCol)
-            If Not IsEmpty(rawMin) And Not IsNull(rawMin) Then
-                If Len(Trim$(CStr(rawMin))) > 0 Then minV = CDbl(rawMin)
+            minTxt = Trim$(mSafeGuard.SafeStr(rawMin))
+            If Len(minTxt) > 0 Then
+                If IsNumeric(rawMin) Then
+                    minV = CDbl(rawMin)
+                ElseIf IsDate(rawMin) Then
+                    minV = CDate(rawMin)
+                End If
             End If
         End If
         If Len(maxCol) > 0 Then
-            Dim rawMax As Variant
+            Dim rawMax As Variant, maxTxt As String
             rawMax = ruleDf.Item(r, maxCol)
-            If Not IsEmpty(rawMax) And Not IsNull(rawMax) Then
-                If Len(Trim$(CStr(rawMax))) > 0 Then maxV = CDbl(rawMax)
+            maxTxt = Trim$(mSafeGuard.SafeStr(rawMax))
+            If Len(maxTxt) > 0 Then
+                If IsNumeric(rawMax) Then
+                    maxV = CDbl(rawMax)
+                ElseIf IsDate(rawMax) Then
+                    maxV = CDate(rawMax)
+                End If
             End If
         End If
 

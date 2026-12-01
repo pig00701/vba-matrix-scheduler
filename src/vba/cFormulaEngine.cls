@@ -355,6 +355,10 @@ Public Function SetSpillFormula(ByVal AnchorCellOrColKey As Variant, _
                                 ByVal FormulaTemplate As String, _
                                 Optional ByVal PreferFormula2 As Boolean = True) As cFormulaEngine
     CheckAttached "SetSpillFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetSpillFormula = Me
+        Exit Function
+    End If
 
     Dim anchorCell As Object
     Dim absRow As Long, cIdx As Long
@@ -388,6 +392,10 @@ End Function
 ' Retrieves the dynamic Spill Range originating from an anchor cell, or the anchor cell itself if not spilling.
 Public Function GetSpillRange(ByVal AnchorCellOrColKey As Variant) As Object
     CheckAttached "GetSpillRange"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set GetSpillRange = Nothing
+        Exit Function
+    End If
     Dim anchorCell As Object
     If IsObject(AnchorCellOrColKey) Then
         Set anchorCell = AnchorCellOrColKey
@@ -567,6 +575,10 @@ Public Function SetCrossSheetLookup(ByVal TargetColKey As Variant, _
                                     ByVal ReturnColIndex As Long, _
                                     Optional ByVal ExactMatch As Boolean = True) As cFormulaEngine
     CheckAttached "SetCrossSheetLookup"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetCrossSheetLookup = Me
+        Exit Function
+    End If
 
     Dim kColIdx As Long
     kColIdx = ResolveColIndex(KeyColKey)
@@ -574,11 +586,7 @@ Public Function SetCrossSheetLookup(ByVal TargetColKey As Variant, _
     kColLetter = ColIndexToLetter(mDataBodyRange.Column + kColIdx - 1)
 
     Dim sheetRef As String
-    If InStr(LookupSheetName, " ") > 0 Or InStr(LookupSheetName, "-") > 0 Then
-        sheetRef = "'" & Replace(LookupSheetName, "'", "''") & "'!"
-    Else
-        sheetRef = LookupSheetName & "!"
-    End If
+    sheetRef = FormatSheetRef(LookupSheetName)
 
     Dim tmpl As String
     tmpl = "=VLOOKUP(" & kColLetter & "{row}, " & sheetRef & LookupRangeAddress & ", " & _
@@ -591,6 +599,10 @@ End Function
 Public Function SetRunningTotalFormula(ByVal TargetColKey As Variant, _
                                       ByVal SourceColKey As Variant) As cFormulaEngine
     CheckAttached "SetRunningTotalFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetRunningTotalFormula = Me
+        Exit Function
+    End If
 
     Dim sColIdx As Long
     sColIdx = ResolveColIndex(SourceColKey)
@@ -687,6 +699,10 @@ Public Function SetIndexMatchLookup(ByVal TargetColKey As Variant, _
                                     ByVal ReturnRangeAddress As String, _
                                     Optional ByVal MatchType As Long = 0) As cFormulaEngine
     CheckAttached "SetIndexMatchLookup"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetIndexMatchLookup = Me
+        Exit Function
+    End If
 
     Dim kColIdx As Long
     kColIdx = ResolveColIndex(MatchValColKey)
@@ -694,15 +710,7 @@ Public Function SetIndexMatchLookup(ByVal TargetColKey As Variant, _
     kColLetter = ColIndexToLetter(mDataBodyRange.Column + kColIdx - 1)
 
     Dim sheetRef As String
-    If Len(LookupSheetName) > 0 Then
-        If InStr(LookupSheetName, " ") > 0 Or InStr(LookupSheetName, "-") > 0 Then
-            sheetRef = "'" & Replace(LookupSheetName, "'", "''") & "'!"
-        Else
-            sheetRef = LookupSheetName & "!"
-        End If
-    Else
-        sheetRef = ""
-    End If
+    sheetRef = FormatSheetRef(LookupSheetName)
 
     Dim tmpl As String
     tmpl = "=INDEX(" & sheetRef & ReturnRangeAddress & ", MATCH(" & kColLetter & "{row}, " & _
@@ -720,6 +728,10 @@ Public Function SetXLookup(ByVal TargetColKey As Variant, _
                            Optional ByVal IfNotFound As String = "", _
                            Optional ByVal MatchMode As Long = 0) As cFormulaEngine
     CheckAttached "SetXLookup"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetXLookup = Me
+        Exit Function
+    End If
 
     Dim kColIdx As Long
     kColIdx = ResolveColIndex(LookupValColKey)
@@ -727,15 +739,7 @@ Public Function SetXLookup(ByVal TargetColKey As Variant, _
     kColLetter = ColIndexToLetter(mDataBodyRange.Column + kColIdx - 1)
 
     Dim sheetRef As String
-    If Len(LookupSheetName) > 0 Then
-        If InStr(LookupSheetName, " ") > 0 Or InStr(LookupSheetName, "-") > 0 Then
-            sheetRef = "'" & Replace(LookupSheetName, "'", "''") & "'!"
-        Else
-            sheetRef = LookupSheetName & "!"
-        End If
-    Else
-        sheetRef = ""
-    End If
+    sheetRef = FormatSheetRef(LookupSheetName)
 
     Dim tmpl As String
     tmpl = "=XLOOKUP(" & kColLetter & "{row}, " & sheetRef & LookupRangeAddress & ", " & _
@@ -749,7 +753,7 @@ Public Function SetXLookup(ByVal TargetColKey As Variant, _
     End If
     tmpl = tmpl & ")"
 
-    Set SetXLookup = SetColumnFormula(TargetColKey, tmpl, UseAutoFill:=True)
+    Set SetXLookup = SetColumnFormula(TargetColKey, tmpl, UseAutoFill:=True, PreferFormula2:=True)
 End Function
 
 ' Injects a Percentage of Total formula (=SourceCell / SUM(SourceCol$first:SourceCol$last))
@@ -1524,8 +1528,13 @@ Private Sub AssignLongArrayFormula(ByVal TargetCell As Object, ByVal LongFormula
         End If
     End If
 
+    Dim convRes As Variant
+    convRes = xlApp.ConvertFormula(baseStr, 1, -4150, 4, TargetCell)
+    If IsError(convRes) Then
+        Err.Raise 5, "cFormulaEngine.AssignLongArrayFormula", "Formula exceeds Excel 255-char ConvertFormula limit."
+    End If
     Dim baseR1C1 As String
-    baseR1C1 = CStr(xlApp.ConvertFormula(baseStr, 1, -4150, 4, TargetCell))
+    baseR1C1 = CStr(convRes)
     TargetCell.FormulaArray = baseR1C1
 
     ' Replace tokens in reverse order (LIFO) so nested/chained chunks expand cleanly
@@ -1629,15 +1638,19 @@ Public Function ConvertFormulaReferences(Optional ColumnKey As Variant, _
     Set xlApp = mWorksheet.Application
 
     Dim cellObj As Object
+    Dim convRes As Variant
     Dim convFmla As String
     For Each cellObj In targetRng.Cells
         If cellObj.HasFormula Then
-            convFmla = CStr(xlApp.ConvertFormula(Formula:=cellObj.Formula, _
-                                                  FromReferenceStyle:=1, _
-                                                  ToReferenceStyle:=1, _
-                                                  ToAbsolute:=ToAbsoluteType, _
-                                                  RelativeTo:=cellObj))
-            cellObj.Formula = convFmla
+            convRes = xlApp.ConvertFormula(Formula:=cellObj.Formula, _
+                                           FromReferenceStyle:=1, _
+                                           ToReferenceStyle:=1, _
+                                           ToAbsolute:=ToAbsoluteType, _
+                                           RelativeTo:=cellObj)
+            If Not IsError(convRes) Then
+                convFmla = CStr(convRes)
+                cellObj.Formula = convFmla
+            End If
         End If
     Next cellObj
 
@@ -1915,6 +1928,10 @@ End Function
 ' Returns scalar value, 1D array, or 2D array computed by Excel calculation engine without modifying grid.
 Public Function Evaluate(ByVal Expression As String) As Variant
     CheckAttached "Evaluate"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Evaluate = Empty
+        Exit Function
+    End If
     Dim parsedExpr As String
     parsedExpr = Trim$(Expression)
     If Left$(parsedExpr, 1) = "=" Then parsedExpr = Mid$(parsedExpr, 2)
@@ -1960,6 +1977,11 @@ End Function
 ' Evaluates a formula in memory and packs the output into a cDataFrame.
 Public Function EvaluateToDataFrame(ByVal Expression As String, _
                                     Optional ByVal ResultColName As String = "Result") As cDataFrame
+    CheckAttached "EvaluateToDataFrame"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set EvaluateToDataFrame = New cDataFrame
+        Exit Function
+    End If
     Dim df As New cDataFrame
     Dim res As Variant
     res = Me.Evaluate(Expression)
@@ -2242,37 +2264,55 @@ Private Function TranslateSingleQuoteLiterals(ByVal Template As String) As Strin
         Dim ch As String
         ch = Mid$(Template, i, 1)
         If ch = "'" Then
-            Dim closePos As Long
-            closePos = InStr(i + 1, Template, "'")
-            If closePos > 0 Then
+            ' Check if this is a sheet reference ('Sheet''Name'!) by scanning past escaped '' pairs
+            Dim scanPos As Long, sheetClosePos As Long
+            scanPos = i + 1
+            sheetClosePos = 0
+            Do While scanPos <= n
+                If Mid$(Template, scanPos, 1) = "'" Then
+                    If scanPos + 1 <= n And Mid$(Template, scanPos + 1, 1) = "'" Then
+                        scanPos = scanPos + 2
+                    Else
+                        sheetClosePos = scanPos
+                        Exit Do
+                    End If
+                Else
+                    scanPos = scanPos + 1
+                End If
+            Loop
+
+            Dim isSheetRef As Boolean
+            isSheetRef = False
+            If sheetClosePos > 0 Then
                 Dim nextIdx As Long
-                nextIdx = closePos + 1
+                nextIdx = sheetClosePos + 1
                 Do While nextIdx <= n
                     If Mid$(Template, nextIdx, 1) <> " " Then Exit Do
                     nextIdx = nextIdx + 1
                 Loop
-
-                Dim isSheetRef As Boolean
-                isSheetRef = False
                 If nextIdx <= n Then
                     If Mid$(Template, nextIdx, 1) = "!" Then
                         isSheetRef = True
                     End If
                 End If
+            End If
 
-                If isSheetRef Then
-                    result = result & Mid$(Template, i, closePos - i + 1)
-                    i = closePos + 1
-                Else
+            If isSheetRef Then
+                result = result & Mid$(Template, i, sheetClosePos - i + 1)
+                i = sheetClosePos + 1
+            Else
+                Dim closePos As Long
+                closePos = InStr(i + 1, Template, "'")
+                If closePos > 0 Then
                     Dim literalText As String
                     literalText = Mid$(Template, i + 1, closePos - i - 1)
                     literalText = Replace(literalText, Chr$(34), Chr$(34) & Chr$(34))
                     result = result & Chr$(34) & literalText & Chr$(34)
                     i = closePos + 1
+                Else
+                    result = result & ch
+                    i = i + 1
                 End If
-            Else
-                result = result & ch
-                i = i + 1
             End If
         Else
             result = result & ch
@@ -2467,6 +2507,10 @@ Public Function SetFilterFormula(ByVal AnchorCellOrColKey As Variant, _
                                  ByVal ConditionTemplate As String, _
                                  Optional ByVal IfEmpty As String = """""") As cFormulaEngine
     CheckAttached "SetFilterFormula"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetFilterFormula = Me
+        Exit Function
+    End If
     Dim arrRange As String
     arrRange = ResolveSpillRangeArg(ReturnRangeOrCol)
     Dim condExpr As String
@@ -2670,6 +2714,10 @@ Public Function SetTwoWayMatrixLookup(ByVal TargetColKey As Variant, _
                                       Optional ByVal MatchType As Long = 0, _
                                       Optional ByVal IfErrorVal As Variant) As cFormulaEngine
     CheckAttached "SetTwoWayMatrixLookup"
+    If mDataBodyRange Is Nothing Or mRowCount = 0 Then
+        Set SetTwoWayMatrixLookup = Me
+        Exit Function
+    End If
 
     Dim rColIdx As Long, cColIdx As Long
     rColIdx = ResolveColIndex(MatchRowValColKey)
@@ -2680,16 +2728,8 @@ Public Function SetTwoWayMatrixLookup(ByVal TargetColKey As Variant, _
     cColLetter = ColIndexToLetter(mDataBodyRange.Column + cColIdx - 1)
 
     Dim sheetRef As String
-    If Len(MatrixSheetName) > 0 Then
-        If InStr(MatrixDataAddress, "!") = 0 Then
-            If InStr(MatrixSheetName, " ") > 0 Or InStr(MatrixSheetName, "-") > 0 Then
-                sheetRef = "'" & Replace(MatrixSheetName, "'", "''") & "'!"
-            Else
-                sheetRef = MatrixSheetName & "!"
-            End If
-        Else
-            sheetRef = ""
-        End If
+    If InStr(MatrixDataAddress, "!") = 0 Then
+        sheetRef = FormatSheetRef(MatrixSheetName)
     Else
         sheetRef = ""
     End If
@@ -2839,4 +2879,12 @@ Private Function EnsureAbsoluteRef(ByVal Addr As String) As String
         End If
     Next i
     EnsureAbsoluteRef = Join(parts, ":")
+End Function
+
+Private Function FormatSheetRef(ByVal SheetName As String) As String
+    If Len(SheetName) = 0 Then
+        FormatSheetRef = ""
+    Else
+        FormatSheetRef = "'" & Replace(SheetName, "'", "''") & "'!"
+    End If
 End Function

@@ -1336,6 +1336,9 @@ Public Function Merge(ByVal RightTable As cDataFrame, _
             Else
                 resName = colName
             End If
+            Do While resultDf.HasColumn(resName)
+                resName = resName & "_left"
+            Loop
             resultDf.AddColumn resName
             outCols.Add resName, Array(1, colName, 0&)
         End If

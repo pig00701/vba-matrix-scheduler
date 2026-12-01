@@ -5561,11 +5561,78 @@ Private Sub Test_EdgeCaseHardening()
     feZero.SetSortFormula "AC2", "Amount"
     AssertTrue True, "cFormulaEngine SetSummary/SetUnique/SetSort on 0-row AttachDataFrame survived without Error 91"
 
+    ' 58.9: 5 edge-case crash fixes (ConvertFormula >255, 0-row FormulaEngine guards, special sheet name, Merge _left collision, Validator Date/N/A Min/Max)
+    ' (a) cFormulaEngine.ConvertFormulaReferences on a >255-char formula cell (no Error 13)
+    wsD.Range("AE1").Value = "LongF"
+    Dim longF As String
+    longF = "=AF2"
+    Do While Len(longF) < 265
+        longF = longF & "+1"
+    Loop
+    wsD.Range("AE2").Formula = longF
+    Dim feLong As New cFormulaEngine
+    feLong.Attach wsD.Range("AE1:AE2"), HasHeaders:=True
+    feLong.ConvertFormulaReferences "LongF", 1
+    AssertTrue Len(wsD.Range("AE2").Formula) > 255, "ConvertFormulaReferences on >255-char formula survived without Error 13"
+
+    ' (b) cFormulaEngine 0-row/header-only range guards (no Error 91)
+    feZero.SetXLookup "Amount", "Item", "EdgeData", "A2:A3", "B2:B3"
+    feZero.SetRunningTotalFormula "Amount", "Amount"
+    feZero.SetIndexMatchLookup "Amount", "Item", "EdgeData", "A2:A3", "B2:B3"
+    feZero.SetCrossSheetLookup "Amount", "Item", "EdgeData", "A2:B3", 2
+    feZero.SetFilterFormula "AB2", "Amount", "[Amount]>0"
+    feZero.SetSpillFormula "AB2", "=SEQUENCE(2)"
+    feZero.SetTwoWayMatrixLookup "Amount", "Item", "Item", "A2:B3", "A2:A3", "A1:B1"
+    AssertTrue IsEmpty(feZero.Evaluate("SUM([Amount])")), "0-row Evaluate returned Empty"
+    AssertEqual feZero.EvaluateToDataFrame("SUM([Amount])").RowCount, 0&, "0-row EvaluateToDataFrame returned empty DataFrame"
+    AssertTrue (feZero.GetSpillRange("Amount") Is Nothing), "0-row GetSpillRange returned Nothing"
+
+    ' (c) cFormulaEngine.SetXLookup with numeric/special sheet name "2026_Q1'A" (no Error 1004)
+    Dim wsSpec As Worksheet
+    Set wsSpec = ThisWorkbook.Worksheets.Add(After:=wsD)
+    wsSpec.Name = "2026_Q1'A"
+    wsSpec.Range("A1").Value = "K1"
+    wsSpec.Range("B1").Value = 100
+    wsD.Range("AF1").Value = "Key"
+    wsD.Range("AG1").Value = "Look"
+    wsD.Range("AF2").Value = "K1"
+    Dim feSpec As New cFormulaEngine
+    feSpec.Attach wsD.Range("AF1:AG2"), HasHeaders:=True
+    feSpec.SetXLookup "Look", "Key", "2026_Q1'A", "$A$1:$A$1", "$B$1:$B$1"
+    wsD.Range("AG2").Calculate
+    AssertEqual CDbl(wsD.Range("AG2").Value), 100#, "SetXLookup with special sheet name 2026_Q1'A evaluated to 100"
+
+    ' (d) cDataFrame.Merge when left table has Amount and Amount_left and right table has Amount (no Error 457)
+    Dim dfML As New cDataFrame, dfMR As New cDataFrame
+    dfML.AddColumn "ID", , Array(1)
+    dfML.AddColumn "Amount", , Array(10)
+    dfML.AddColumn "Amount_left", , Array(20)
+    dfMR.AddColumn "ID", , Array(1)
+    dfMR.AddColumn "Amount", , Array(30)
+    Dim dfMerged As cDataFrame
+    Set dfMerged = dfML.Merge(dfMR, "ID")
+    AssertEqual dfMerged.RowCount, 1&, "Merge with existing Amount_left returned 1 row"
+    AssertTrue dfMerged.HasColumn("Amount_left") And dfMerged.HasColumn("Amount_left_left") And dfMerged.HasColumn("Amount_right"), "Merge deduplicated Amount_left without Error 457"
+
+    ' (e) cDataValidator.AddRulesFromTable with Date string and invalid N/A in MinVal/MaxVal (no Error 13)
+    Dim dfVRules As New cDataFrame
+    dfVRules.AddColumn "Column", , Array("OrderDate", "Score")
+    dfVRules.AddColumn "DataType", , Array("DATE", "NUMBER")
+    dfVRules.AddColumn "MinVal", , Array("2026-01-01", "N/A")
+    dfVRules.AddColumn "MaxVal", , Array("2026-12-31", "bad")
+    Dim dvRules As New cDataValidator
+    dvRules.AddRulesFromTable dfVRules
+    Dim dfVData As New cDataFrame
+    dfVData.AddColumn "OrderDate", , Array(CDate("2026-06-15"))
+    dfVData.AddColumn "Score", , Array(50#)
+    AssertTrue dvRules.Validate(dfVData), "AddRulesFromTable with Date and invalid N/A MinVal/MaxVal validated without Error 13"
+
     On Error Resume Next
     Dim scIdx As Long
     For scIdx = ThisWorkbook.SlicerCaches.Count To 1 Step -1
         ThisWorkbook.SlicerCaches(scIdx).Delete
     Next scIdx
+    wsSpec.Delete
     wsP.Unprotect "123"
     wsP.Delete
     wsD.Delete
@@ -5576,6 +5643,7 @@ TestFail:
     Dim failErr As String
     failErr = Err.Description
     On Error Resume Next
+    ThisWorkbook.Worksheets("2026_Q1'A").Delete
     ThisWorkbook.Worksheets("EdgeProt").Unprotect "123"
     ThisWorkbook.Worksheets("EdgeProt").Delete
     ThisWorkbook.Worksheets("EdgeData").Delete
