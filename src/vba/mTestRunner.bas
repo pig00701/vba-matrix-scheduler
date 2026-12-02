@@ -104,6 +104,7 @@ Public Function RunAllTests() As String
     Test_SafeGuardAndRunReport
     Test_DirtyMatrixFuzzSuite
     Test_PerformanceBatching
+    Test_DynamicUserFormAndDpi
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -6371,4 +6372,93 @@ TestFail:
     Application.DisplayAlerts = True
     On Error GoTo 0
     RecordFailure "Test_PerformanceBatching", failErr61
+End Sub
+
+' ==============================================================================
+' [TEST 62] Dynamic UserForm (Option 2 - Zero .frx) & Win32 DPI Scaling
+' ==============================================================================
+Private Sub Test_DynamicUserFormAndDpi()
+    On Error GoTo TestFail
+    LogPrint "[TEST 62] Dynamic UserForm & Win32 DPI Scaling..."
+
+    ' 1. Win32 DPI & WorkArea helper checks
+    Dim dpiX As Long
+    dpiX = mDpiHelper.GetSystemDpiX()
+    AssertTrue dpiX >= 72&, "GetSystemDpiX >= 72"
+
+    Dim scaleF As Double
+    scaleF = mDpiHelper.GetDpiScaleFactor()
+    AssertTrue scaleF >= 0.75 And scaleF <= 3#, "GetDpiScaleFactor in [0.75, 3.0]"
+    AssertEqual mDpiHelper.ScalePt(100#, 1.5), 150#, "ScalePt(100, 1.5) = 150"
+
+    Dim workW As Double, workH As Double
+    mDpiHelper.GetWorkAreaPoints workW, workH
+    AssertTrue workW > 0# And workH > 0#, "GetWorkAreaPoints > 0"
+
+    ' 2. Create temporary worksheet + ListObject (tbl_LauncherTest)
+    Dim ws As Object
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("LauncherTestWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo TestFail
+
+    Set ws = ThisWorkbook.Worksheets.Add
+    ws.Name = "LauncherTestWS"
+    ws.Range("A1:B3").Value = Array(Array("Item", "Amount"), Array("Alpha", 100), Array("Beta", 200))
+    Dim lo As Object
+    Set lo = ws.ListObjects.Add(1, ws.Range("A1:B3"), , 1)
+    lo.Name = "tbl_LauncherTest"
+
+    ' 3. Load frmLauncher headless (NO .Show!)
+    Dim frm As New frmLauncher
+    Load frm
+
+    AssertTrue frm.Controls.Count >= 9&, "frmLauncher Controls.Count >= 9"
+
+    ' 4. Verify RebuildLayout scaling (1.0x vs 1.5x) respecting ClampFormDimensions
+    frm.RebuildLayout 1#
+    Dim baseW As Double, baseH As Double, baseFont As Double
+    baseW = frm.Width
+    baseH = frm.Height
+    baseFont = frm.Controls("lblTitle").Font.Size
+
+    frm.RebuildLayout 1.5
+    Dim scaledW As Double, scaledH As Double, scaledFont As Double
+    scaledW = frm.Width
+    scaledH = frm.Height
+    scaledFont = frm.Controls("lblTitle").Font.Size
+
+    AssertTrue scaledW > baseW Or scaledW >= (workW - 24# - 1#), "Scaled form Width increased or clamped"
+    AssertTrue scaledH > baseH Or scaledH >= (workH - 24# - 1#), "Scaled form Height increased or clamped"
+    AssertTrue scaledFont > baseFont, "Scaled title Font.Size increased"
+
+    ' 5. Select tbl_LauncherTest & EMERALD, execute APPLY_STYLE
+    frm.Controls("cmbTable").Value = "tbl_LauncherTest"
+    frm.Controls("cmbTheme").Value = "EMERALD"
+    frm.ExecuteAction "APPLY_STYLE"
+
+    AssertEqual lo.HeaderRowRange.Cells(1, 1).Interior.Color, RGB(39, 110, 80), "EMERALD header color applied"
+    AssertTrue InStr(1, CStr(frm.Controls("lblStatus").Caption), "OK=", vbTextCompare) > 0, "lblStatus contains OK="
+
+    Unload frm
+
+    ' Cleanup
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ws.Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr62 As String
+    failErr62 = Err.Number & ": " & Err.Description & " (" & Err.Source & ")"
+    On Error Resume Next
+    Unload frm
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("LauncherTestWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    RecordFailure "Test_DynamicUserFormAndDpi", failErr62
 End Sub
