@@ -257,7 +257,7 @@ Public Function AddColumn(ByVal Name As String, _
 End Function
 
 ' Drop column (O(1))
-Public Sub DropColumn(ByVal ColumnKey As Variant)
+Public Function DropColumn(ByVal ColumnKey As Variant) As cDataFrame
     Dim colName As String
     colName = ResolveColName(ColumnKey)
     mCols.Remove colName
@@ -270,10 +270,11 @@ Public Sub DropColumn(ByVal ColumnKey As Variant)
         mRowCount = 0
     End If
     SyncColList
-End Sub
+    Set DropColumn = Me
+End Function
 
 ' Rename column (O(1) in-place dictionary key reassignment)
-Public Sub RenameColumn(ByVal OldName As String, ByVal NewName As String)
+Public Function RenameColumn(ByVal OldName As String, ByVal NewName As String) As cDataFrame
     Dim cleanOld As String, cleanNew As String
     cleanOld = Trim$(OldName)
     cleanNew = Trim$(NewName)
@@ -311,7 +312,8 @@ Public Sub RenameColumn(ByVal OldName As String, ByVal NewName As String)
         End If
     End If
     SyncColList
-End Sub
+    Set RenameColumn = Me
+End Function
 
 Public Sub ReorderColumns(ByVal NewOrderArray As Variant)
     If Not IsArray(NewOrderArray) Then
@@ -609,7 +611,7 @@ End Function
 
 ' Builds mRowIndexMap Scripting.Dictionary mapping unique single-column or composite
 ' multi-column row keys (Array("Col1", "Col2")) to row index 1..N in O(N).
-Public Sub SetIndex(ByVal ColumnNames As Variant, Optional ByVal SkipEmptyKeys As Boolean = True)
+Public Function SetIndex(ByVal ColumnNames As Variant, Optional ByVal SkipEmptyKeys As Boolean = True) As cDataFrame
     Dim resolvedNames() As String
     Dim numIdxCols As Long
     Dim k As Long
@@ -682,7 +684,8 @@ Public Sub SetIndex(ByVal ColumnNames As Variant, Optional ByVal SkipEmptyKeys A
     End If
     mIndexSkipEmpty = SkipEmptyKeys
     mIndexDirty = False
-End Sub
+    Set SetIndex = Me
+End Function
 
 Public Function HasIndexKey(ByVal RowKey As Variant) As Boolean
     If mIndexColCount = 0 Or mRowIndexMap Is Nothing Then Exit Function
@@ -859,8 +862,11 @@ End Sub
 
 ' Multi-column sorting. SortColumns can be String, Long, or Array.
 ' Ascending can be single Boolean or Array of Booleans.
-Public Sub Sort(ByVal SortColumns As Variant, Optional ByVal Ascending As Variant = True)
-    If mRowCount <= 1 Or mCols.Count = 0 Then Exit Sub
+Public Function Sort(ByVal SortColumns As Variant, Optional ByVal Ascending As Variant = True) As cDataFrame
+    If mRowCount <= 1 Or mCols.Count = 0 Then
+        Set Sort = Me
+        Exit Function
+    End If
 
     ' 1. Parse SortColumns
     Dim sortColNames() As String
@@ -872,7 +878,10 @@ Public Sub Sort(ByVal SortColumns As Variant, Optional ByVal Ascending As Varian
         lbC = LBound(SortColumns)
         ubC = UBound(SortColumns)
         numKeys = ubC - lbC + 1
-        If numKeys <= 0 Then Exit Sub
+        If numKeys <= 0 Then
+            Set Sort = Me
+            Exit Function
+        End If
         ReDim sortColNames(1 To numKeys)
         For k = 1 To numKeys
             sortColNames(k) = ResolveColName(SortColumns(lbC + k - 1))
@@ -939,7 +948,8 @@ Public Sub Sort(ByVal SortColumns As Variant, Optional ByVal Ascending As Varian
     If Len(mIndexColumnName) > 0 Then
         mIndexDirty = True
     End If
-End Sub
+    Set Sort = Me
+End Function
 
 Private Sub QuickSortIndices(ByRef idx() As Long, ByVal low As Long, ByVal high As Long, _
                              ByRef sortCols() As cColumn, ByRef ascFlags() As Boolean, ByVal numKeys As Long)
@@ -4600,6 +4610,13 @@ Public Sub FillNA(ByVal FillValue As Variant, _
         End If
     Next s
 End Sub
+
+' Fluent wrapper: fills missing values across all columns and returns Me for chaining.
+Public Function FillNAAll(ByVal FillValue As Variant, _
+                          Optional ByVal TreatBlankStringAsNA As Boolean = False) As cDataFrame
+    Me.FillNA FillValue, Empty, TreatBlankStringAsNA
+    Set FillNAAll = Me
+End Function
 
 ' Returns a new cDataFrame with rows containing missing values removed in O(N).
 ' How: "ANY" (default, drops row if any subset column is missing) or

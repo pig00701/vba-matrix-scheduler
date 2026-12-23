@@ -265,7 +265,7 @@ Public Function SetColumnFormula(ByVal ColumnKey As Variant, _
     End If
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim colDataRng As Object
     Set colDataRng = mDataBodyRange.Columns(cIdx)
@@ -295,14 +295,23 @@ Public Function SetColumnFormula(ByVal ColumnKey As Variant, _
 
         If mRowCount > 1 Then
             If UseAutoFill Then
-                On Error Resume Next
-                firstCell.AutoFill Destination:=colDataRng, Type:=FillType
-                If Err.Number <> 0 Then
-                    Err.Clear
-                    ' Fallback to bulk formula assignment if AutoFill is restricted
-                    SafeAssignFormula colDataRng, parsedFirstFormula, PreferFormula2
+                Dim skipAutoFill As Boolean
+                skipAutoFill = False
+                If Not (mListObject Is Nothing) Then
+                    On Error Resume Next
+                    skipAutoFill = CBool(colDataRng.Cells(2, 1).HasFormula)
+                    On Error GoTo 0
                 End If
-                On Error GoTo 0
+                If Not skipAutoFill Then
+                    On Error Resume Next
+                    firstCell.AutoFill Destination:=colDataRng, Type:=FillType
+                    If Err.Number <> 0 Then
+                        Err.Clear
+                        ' Fallback to bulk formula assignment if AutoFill is restricted
+                        SafeAssignFormula colDataRng, parsedFirstFormula, PreferFormula2
+                    End If
+                    On Error GoTo 0
+                End If
             Else
                 SafeAssignFormula colDataRng, parsedFirstFormula, PreferFormula2
             End If
@@ -330,7 +339,7 @@ Public Function SetColumnFormulaLocal(ByVal ColumnKey As Variant, ByVal FormulaL
     End If
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim colDataRng As Object
     Set colDataRng = mDataBodyRange.Columns(cIdx)
@@ -433,7 +442,7 @@ Public Function SetCellFormula(ByVal RowIndex As Long, _
     End If
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim targetCell As Object
     Set targetCell = mDataBodyRange.Cells(RowIndex, cIdx)
@@ -465,7 +474,7 @@ Public Function AutoFillDown(ByVal ColumnKey As Variant, _
     End If
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim colDataRng As Object
     Set colDataRng = mDataBodyRange.Columns(cIdx)
@@ -507,7 +516,7 @@ Public Function SetSummaryFormula(ByVal TargetCellOrRow As Variant, _
     End If
 
     Dim tColIdx As Long
-    tColIdx = ResolveColIndex(TargetColKey)
+    tColIdx = EnsureTargetColumn(TargetColKey)
 
     Dim sColIdx As Long
     If IsEmpty(SourceColKey) Then
@@ -1360,7 +1369,7 @@ Public Function RestoreColumnFormulas(ByVal ColumnKey As Variant, _
     If mRowCount = 0 Then Exit Function
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim refPattern As String
     refPattern = ""
@@ -1426,7 +1435,7 @@ Public Function SetColumnFormulaArrayLong(ByVal ColumnKey As Variant, _
     End If
 
     Dim cIdx As Long
-    cIdx = ResolveColIndex(ColumnKey)
+    cIdx = EnsureTargetColumn(ColumnKey)
 
     Dim cleanTmpl As String
     cleanTmpl = Trim$(FormulaTemplate)
@@ -2337,6 +2346,60 @@ Public Function ColIndexToLetter(ByVal ColIndex As Long) As String
     Loop
 
     ColIndexToLetter = colLetter
+End Function
+
+Private Function EnsureTargetColumn(ByVal TargetColKey As Variant) As Long
+    Dim cIdx As Long
+    Dim errNum As Long
+    On Error Resume Next
+    cIdx = ResolveColIndex(TargetColKey)
+    errNum = Err.Number
+    On Error GoTo 0
+
+    If errNum = 0 And cIdx >= 1 And cIdx <= mColumnCount Then
+        EnsureTargetColumn = cIdx
+        Exit Function
+    End If
+
+    If VarType(TargetColKey) = vbString Then
+        Dim colName As String
+        colName = Trim$(CStr(TargetColKey))
+        If Len(colName) > 0 Then
+            If Not (mListObject Is Nothing) Then
+                Dim newLc As Object
+                Set newLc = mListObject.ListColumns.Add
+                newLc.Name = colName
+                Set mTableRange = mListObject.Range
+                Set mHeaderRange = mListObject.HeaderRowRange
+                Set mDataBodyRange = mListObject.DataBodyRange
+                mColumnCount = mListObject.ListColumns.Count
+                If Not mColIndexMap.Exists(colName) Then mColIndexMap.Add colName, mColumnCount
+                If Not mColIndexMap.Exists("C" & CStr(mColumnCount)) Then mColIndexMap.Add "C" & CStr(mColumnCount), mColumnCount
+                EnsureTargetColumn = mColumnCount
+                Exit Function
+            ElseIf Not (mTableRange Is Nothing) Then
+                If mHasHeaders Then
+                    mTableRange.Cells(1, mColumnCount + 1).Value2 = colName
+                End If
+                Set mTableRange = mTableRange.Resize(mTableRange.Rows.Count, mColumnCount + 1)
+                If mHasHeaders Then
+                    Set mHeaderRange = mTableRange.Rows(1)
+                    If mRowCount > 0 Then
+                        Set mDataBodyRange = mTableRange.Offset(1, 0).Resize(mRowCount, mColumnCount + 1)
+                    End If
+                Else
+                    Set mDataBodyRange = mTableRange
+                End If
+                mColumnCount = mColumnCount + 1
+                If Not mColIndexMap.Exists(colName) Then mColIndexMap.Add colName, mColumnCount
+                If Not mColIndexMap.Exists("C" & CStr(mColumnCount)) Then mColIndexMap.Add "C" & CStr(mColumnCount), mColumnCount
+                EnsureTargetColumn = mColumnCount
+                Exit Function
+            End If
+        End If
+    End If
+
+    EnsureTargetColumn = ResolveColIndex(TargetColKey)
 End Function
 
 Public Function ResolveColIndex(ByVal ColumnKey As Variant) As Long

@@ -105,6 +105,7 @@ Public Function RunAllTests() As String
     Test_DirtyMatrixFuzzSuite
     Test_PerformanceBatching
     Test_DynamicUserFormAndDpi
+    Test_FluentAutoColAndPipeline
 
     Dim tElapsed As Double
     tElapsed = Timer - tStart
@@ -5783,6 +5784,7 @@ Private Sub Test_SafeGuardAndRunReport()
     Set wsLog = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
     wsLog.Name = "RunReportLog"
 
+    LogPrint "  [63.3] mPipeline.RunPipeline..."
     Dim rpt As New cRunReport
     rpt.StartRun "BatchStyle"
     AssertEqual rpt.OperationName, "BatchStyle", "cRunReport.OperationName set"
@@ -6461,4 +6463,167 @@ TestFail:
     Application.DisplayAlerts = True
     On Error GoTo 0
     RecordFailure "Test_DynamicUserFormAndDpi", failErr62
+End Sub
+
+' ==============================================================================
+' [TEST 63] Fluent Chaining, FormulaEngine Auto-Column, & Table-Driven Pipeline
+' ==============================================================================
+Private Sub Test_FluentAutoColAndPipeline()
+    On Error GoTo TestFail
+    LogPrint "[TEST 63] Fluent Chaining, Auto-Column & Table-Driven Pipeline..."
+
+    ' 1. cDataFrame Fluent Chaining
+    Dim dfChain As New cDataFrame
+    dfChain.AddColumn "  Item  "
+    dfChain.AddColumn " Amt "
+    dfChain.AddRow "A", Empty
+    dfChain.AddRow "B", 200#
+    dfChain.AddRow "C", 100#
+
+    LogPrint "  [63.1] Fluent chaining..."
+    dfChain.CleanHeaders().FillNAAll(0#).Sort "Amt", False
+    AssertEqual CDbl(dfChain.Item(1, "Amt")), 200#, "Fluent sort desc row 1"
+    AssertEqual CDbl(dfChain.Item(2, "Amt")), 100#, "Fluent sort desc row 2"
+    AssertEqual CDbl(dfChain.Item(3, "Amt")), 0#, "Fluent FillNAAll row 3"
+
+    ' 2. cFormulaEngine Auto-Column (ListObject + Range)
+    Dim ws As Object, wsLkp As Object
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("PipeTestWS").Delete
+    ThisWorkbook.Worksheets("PipeLkpWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo TestFail
+
+    Set wsLkp = ThisWorkbook.Worksheets.Add
+    wsLkp.Name = "PipeLkpWS"
+    wsLkp.Range("A1:B1").Value = Array("Dept", "Target")
+    wsLkp.Range("A2:B2").Value = Array("Sales", 1000#)
+    wsLkp.Range("A3:B3").Value = Array("Eng", 2000#)
+
+    Set ws = ThisWorkbook.Worksheets.Add
+    ws.Name = "PipeTestWS"
+
+    ' 2a. ListObject auto-column
+    ws.Range("A1:C1").Value = Array("Name", "Dept", "Amt")
+    ws.Range("A2:C2").Value = Array("Alice", "Sales", 100#)
+    ws.Range("A3:C3").Value = Array("Bob", "Eng", 250#)
+    Dim lo As Object
+    Set lo = ws.ListObjects.Add(1, ws.Range("A1:C3"), , 1)
+    lo.Name = "tbl_AutoCol"
+
+    LogPrint "  [63.2a] FormulaEngine ListObject auto-col..."
+    Dim feLo As New cFormulaEngine
+    feLo.AttachListObject lo
+    feLo.SetXLookup "DeptTarget", "Dept", wsLkp.Name, "$A$2:$A$3", "$B$2:$B$3", "0"
+    feLo.SetRunningTotalFormula "RunningAmt", "Amt"
+    ws.Calculate
+
+    AssertEqual lo.ListColumns.Count, 5&, "ListObject auto-created 2 columns"
+    AssertEqual CStr(lo.ListColumns(4).Name), "DeptTarget", "ListObject auto-col 4 name"
+    AssertEqual CStr(lo.ListColumns(5).Name), "RunningAmt", "ListObject auto-col 5 name"
+    AssertEqual CDbl(lo.DataBodyRange.Cells(1, 4).Value), 1000#, "ListObject XLOOKUP value"
+    AssertEqual CDbl(lo.DataBodyRange.Cells(2, 5).Value), 350#, "ListObject RunningTotal value"
+
+    ' 2b. Plain Range auto-column
+    ws.Range("A6:C6").Value = Array("Name", "Dept", "Amt")
+    ws.Range("A7:C7").Value = Array("Carol", "Sales", 50#)
+    ws.Range("A8:C8").Value = Array("Dave", "Eng", 75#)
+    LogPrint "  [63.2b] FormulaEngine Range auto-col..."
+    Dim feRng As New cFormulaEngine
+    feRng.Attach ws.Range("A6:C8"), True
+    feRng.SetXLookup "DeptTarget", "Dept", wsLkp.Name, "$A$2:$A$3", "$B$2:$B$3", "0"
+    feRng.SetRunningTotalFormula "RunningAmt", "Amt"
+    ws.Calculate
+
+    AssertEqual feRng.ColumnCount, 5&, "Range auto-created 2 columns"
+    AssertEqual CStr(ws.Range("D6").Value), "DeptTarget", "Range auto-col 4 header"
+    AssertEqual CStr(ws.Range("E6").Value), "RunningAmt", "Range auto-col 5 header"
+    AssertEqual CDbl(ws.Range("D7").Value), 1000#, "Range XLOOKUP value"
+    AssertEqual CDbl(ws.Range("E8").Value), 125#, "Range RunningTotal value"
+
+    ' 3. mPipeline.RunPipeline End-to-End
+    Dim wsRaw As Object, wsOut As Object, wsLog As Object
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("PipeRawWS").Delete
+    ThisWorkbook.Worksheets("PipeOutWS").Delete
+    ThisWorkbook.Worksheets("PipeLogWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo TestFail
+
+    Set wsRaw = ThisWorkbook.Worksheets.Add: wsRaw.Name = "PipeRawWS"
+    Set wsOut = ThisWorkbook.Worksheets.Add: wsOut.Name = "PipeOutWS"
+    Set wsLog = ThisWorkbook.Worksheets.Add: wsLog.Name = "PipeLogWS"
+
+    wsRaw.Range("A1:C1").Value = Array("  Dept  ", "  Tag  ", "  Amt  ")
+    wsRaw.Range("A2:C2").Value = Array("Sales", "High", 100#)
+    wsRaw.Range("A4:C4").Value = Array("Eng", "Low", Empty)
+    wsRaw.Range("A5:C5").Value = Array("Sales", "High", 300#)
+
+    Dim cfgDf As New cDataFrame
+    cfgDf.AddColumn "Step"
+    cfgDf.AddColumn "Target"
+    cfgDf.AddColumn "Param1"
+    cfgDf.AddColumn "Param2"
+    cfgDf.AddColumn "Enabled"
+
+    cfgDf.AddRow "LOAD_RANGE", "PipeRawWS!A1:C5", True, "", True
+    cfgDf.AddRow "CLEAN_HEADERS", "", "", "", True
+    cfgDf.AddRow "DROP_EMPTY_ROWS", "", "", "", True
+    cfgDf.AddRow "FILL_NA", "Amt", 0#, "", True
+    cfgDf.AddRow "SORT", "Amt", False, "", True
+    cfgDf.AddRow "TO_TABLE", "PipeOutWS!A1", "tbl_PipeOut", "", True
+    cfgDf.AddRow "FORMULA_RUNNING_TOTAL", "RunningAmt", "Amt", "", True
+    cfgDf.AddRow "STYLE_THEME", "EMERALD", "", "", True
+    cfgDf.AddRow "STYLE_AUTOTAGS", "Tag", "", "", True
+    cfgDf.AddRow "AUTOFIT", "", 8#, 45#, True
+    cfgDf.AddRow "LOG_REPORT", "PipeLogWS!A1", "", "", True
+
+    LogPrint "  [63.3] mPipeline.RunPipeline..."
+    Dim rpt As New cRunReport
+    rpt.StartRun "TestPipeline"
+
+    Dim outDf As cDataFrame
+    Set outDf = mPipeline.RunPipeline(cfgDf, TargetWorkbook:=ThisWorkbook, Report:=rpt)
+
+    AssertEqual rpt.ErrorCount, 0&, "Pipeline ErrorCount = 0"
+    AssertEqual outDf.RowCount, 3&, "Pipeline output RowCount = 3"
+
+    Dim loOut As Object
+    Set loOut = wsOut.ListObjects("tbl_PipeOut")
+    wsOut.Calculate
+
+    AssertEqual loOut.ListRows.Count, 3&, "Pipeline ListObject rows = 3"
+    AssertEqual loOut.ListColumns.Count, 4&, "Pipeline ListObject cols = 4"
+    AssertEqual CDbl(loOut.DataBodyRange.Cells(1, 3).Value), 300#, "Pipeline sorted Amt row 1 = 300"
+    AssertEqual CDbl(loOut.DataBodyRange.Cells(3, 4).Value), 400#, "Pipeline RunningAmt row 3 = 400"
+    AssertEqual loOut.HeaderRowRange.Cells(1, 1).Interior.Color, RGB(39, 110, 80), "Pipeline EMERALD header color"
+    AssertTrue wsLog.Range("A1").CurrentRegion.Rows.Count >= 11&, "Pipeline LOG_REPORT rows >= 11"
+
+    ' Cleanup
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ws.Delete
+    wsLkp.Delete
+    wsRaw.Delete
+    wsOut.Delete
+    wsLog.Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    Exit Sub
+
+TestFail:
+    Dim failErr63 As String
+    failErr63 = Err.Number & ": " & Err.Description & " (" & Err.Source & ")"
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets("PipeTestWS").Delete
+    ThisWorkbook.Worksheets("PipeLkpWS").Delete
+    ThisWorkbook.Worksheets("PipeRawWS").Delete
+    ThisWorkbook.Worksheets("PipeOutWS").Delete
+    ThisWorkbook.Worksheets("PipeLogWS").Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+    RecordFailure "Test_FluentAutoColAndPipeline", failErr63
 End Sub
